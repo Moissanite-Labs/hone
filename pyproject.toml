@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hone-engine"
+version = "0.1.0"
+description = "Hone: Gauge-canonical, iterative quotient-manifold statistical refinement engine with decoupled associative memory, native low-bit SRAM kernels, and Wishart-pullback micro-plasticity."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "torch>=2.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "datasets>=2.18",
+    "tokenizers>=0.15",
+]
+
+[tool.setuptools.packages.find]
+include = ["hone*", "benchmarks*"]
