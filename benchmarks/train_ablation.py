@@ -168,6 +168,29 @@ def eval_lm(
     return out
 
 
+def _build_optimizer(model: nn.Module, lr: float, weight_decay: float) -> torch.optim.AdamW:
+    """AdamW with zero decay on 1D/norm/sparse memory tables and 3x LR on sparse product-key memory slots."""
+    decay_params: List[torch.nn.Parameter] = []
+    nodecay_params: List[torch.nn.Parameter] = []
+    sparse_mem_params: List[torch.nn.Parameter] = []
+    for name, p in model.named_parameters():
+        if not p.requires_grad:
+            continue
+        if "core.memory.values" in name or "core.memory.k1" in name or "core.memory.k2" in name:
+            sparse_mem_params.append(p)
+        elif p.ndim >= 2:
+            decay_params.append(p)
+        else:
+            nodecay_params.append(p)
+    groups: List[Dict[str, Any]] = [
+        {"params": decay_params, "weight_decay": weight_decay, "lr": lr, "lr_mult": 1.0},
+        {"params": nodecay_params, "weight_decay": 0.0, "lr": lr, "lr_mult": 1.0},
+    ]
+    if sparse_mem_params:
+        groups.append({"params": sparse_mem_params, "weight_decay": 0.0, "lr": lr * 3.0, "lr_mult": 3.0})
+    return torch.optim.AdamW(groups, lr=lr, betas=(0.9, 0.95))
+
+
 def train_lm_arm(
     arm_name: str,
     kind: str,
@@ -182,15 +205,7 @@ def train_lm_arm(
 ) -> Tuple[nn.Module, Dict[str, Any]]:
     model = _make_model(kind, cfg, device)
     profile = compute_model_profile(model, seq_len=cfg.max_seq_len)
-
-    # Slightly higher LR on memory embeddings & clean AdamW weight decay on 2D weights only
-    decay_params = [p for n, p in model.named_parameters() if p.requires_grad and p.ndim >= 2]
-    nodecay_params = [p for n, p in model.named_parameters() if p.requires_grad and p.ndim < 2]
-    opt = torch.optim.AdamW(
-        [{"params": decay_params, "weight_decay": 0.05}, {"params": nodecay_params, "weight_decay": 0.0}],
-        lr=lr,
-        betas=(0.9, 0.95),
-    )
+    opt = _build_optimizer(model, lr=lr, weight_decay=0.05)
 
     rng = np.random.default_rng(cfg.seed + 1000)
     warmup = max(10, steps // 10)
@@ -203,7 +218,7 @@ def train_lm_arm(
     for step in range(steps):
         cur_lr = _cosine_lr(step, steps, warmup, max_lr=lr, min_lr=lr * 0.1)
         for pg in opt.param_groups:
-            pg["lr"] = cur_lr
+            pg["lr"] = cur_lr * float(pg.get("lr_mult", 1.0))
 
         x, y = train_ds.sample_batch(batch_size, rng, device)
         opt.zero_grad(set_to_none=True)
@@ -338,14 +353,7 @@ def train_algorithmic_arm(
 ) -> Tuple[nn.Module, Dict[str, Any]]:
     model = _make_model(kind, cfg, device)
     profile = compute_model_profile(model, seq_len=cfg.max_seq_len)
-
-    decay_params = [p for n, p in model.named_parameters() if p.requires_grad and p.ndim >= 2]
-    nodecay_params = [p for n, p in model.named_parameters() if p.requires_grad and p.ndim < 2]
-    opt = torch.optim.AdamW(
-        [{"params": decay_params, "weight_decay": 0.02}, {"params": nodecay_params, "weight_decay": 0.0}],
-        lr=lr,
-        betas=(0.9, 0.95),
-    )
+    opt = _build_optimizer(model, lr=lr, weight_decay=0.02)
 
     rng = np.random.default_rng(cfg.seed + 2000)
     warmup = max(10, steps // 10)
@@ -355,7 +363,7 @@ def train_algorithmic_arm(
     for step in range(steps):
         cur_lr = _cosine_lr(step, steps, warmup, max_lr=lr, min_lr=lr * 0.1)
         for pg in opt.param_groups:
-            pg["lr"] = cur_lr
+            pg["lr"] = cur_lr * float(pg.get("lr_mult", 1.0))
 
         batch = gen.sample_anchor_batch(batch_size, rng, device)
         opt.zero_grad(set_to_none=True)
@@ -609,6 +617,8 @@ def main() -> None:
     else:
         device = torch.device(args.device)
     use_amp = (device.type == "cuda")
+    if device.type == "cuda":
+        torch.set_float32_matmul_precision("high")
 
     if args.scale == "scale0":
         base_lm_cfg = make_scale0_cpu_config(seed=args.seed)

@@ -24,6 +24,7 @@ from typing import Optional
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint as grad_checkpoint
 
 
 def _next_pow2(n: int) -> int:
@@ -144,8 +145,14 @@ class ButterflyOrthogonalLinear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         orig_dtype = x.dtype
-        work = x if orig_dtype == torch.float64 else x.float()
-        y = self._apply_orthogonal(work)
+        # Keep native float64 (for exact unit tests) and native bfloat16 (for fast low-VRAM GPU runs);
+        # upcast float16 to float32 for numerical stability.
+        work = x if orig_dtype in (torch.float64, torch.bfloat16, torch.float32) else x.float()
+        if self.training and torch.is_grad_enabled() and self.n_stages >= 6:
+            # Recompute O(P log P) butterfly stages during backward so activation memory is O(1) vs log P
+            y = grad_checkpoint(self._apply_orthogonal, work, use_reentrant=False)
+        else:
+            y = self._apply_orthogonal(work)
         y = y * self.row_scale.to(y.dtype)
         if self.bias is not None:
             y = y + self.bias.to(y.dtype)
