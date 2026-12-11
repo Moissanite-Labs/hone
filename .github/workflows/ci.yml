@@ -1,0 +1,61 @@
+name: HoneCore Lean 4.36.0 Formal CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lean-formal-core:
+    name: Pure-Init Lean 4.36.0 Build & Zero-Axiom Audit
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install SHA-256-verified Lean 4.36.0 toolchain
+        run: |
+          set -euo pipefail
+          LEAN_URL="https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst"
+          EXPECTED_TAR_SHA="2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"
+          EXPECTED_BIN_SHA="db7f559d05795e7af52e42bc966c90240a39dcb9712161c54c97afa546e20c00"
+          curl -fsSL "$LEAN_URL" -o /tmp/lean-4.36.0-linux.tar.zst
+          echo "${EXPECTED_TAR_SHA}  /tmp/lean-4.36.0-linux.tar.zst" | sha256sum -c -
+          mkdir -p "$HOME/.local/lean-4.36.0"
+          tar --use-compress-program=unzstd -xf /tmp/lean-4.36.0-linux.tar.zst -C "$HOME/.local/lean-4.36.0" --strip-components=1
+          echo "${EXPECTED_BIN_SHA}  $HOME/.local/lean-4.36.0/bin/lean" | sha256sum -c -
+          echo "$HOME/.local/lean-4.36.0/bin" >> "$GITHUB_PATH"
+
+      - name: Check zero sorry/axiom/unsafe escapes in HoneCore
+        run: |
+          set -euo pipefail
+          if grep -rnE '^[[:space:]]*(axiom|sorry|admit|unsafe|@\[implemented_by)([^[:alnum:]_]|$)' lean/HoneCore/; then
+            echo "ERROR: Forbidden proof escape or custom axiom declaration found in lean/HoneCore/" >&2
+            exit 1
+          fi
+          echo "PASS: Zero sorry/admit/axiom/unsafe declarations in lean/HoneCore/."
+
+      - name: Build HoneCore (Pure-Init, warningAsError=true)
+        working-directory: lean
+        run: |
+          set -euo pipefail
+          lean --version
+          LEAN_NUM_THREADS=1 lake build
+
+      - name: Verify 68/68 theorems depend on literally [] axioms
+        working-directory: lean
+        run: |
+          set -euo pipefail
+          OUT="$(LEAN_NUM_THREADS=1 lake env lean VerifyAxioms.lean)"
+          echo "$OUT"
+          TOTAL="$(printf '%s\n' "$OUT" | grep -c "^'HoneCore\." || true)"
+          CLEAN="$(printf '%s\n' "$OUT" | grep -c "does not depend on any axioms$" || true)"
+          if [ "$TOTAL" -ne 68 ] || [ "$CLEAN" -ne 68 ]; then
+            echo "ERROR: Expected 68/68 literal-[]-axiom theorems, got ${CLEAN}/${TOTAL}" >&2
+            exit 1
+          fi
+          echo "PASS: ${CLEAN}/${TOTAL} HoneCore theorems verified with literally [] axioms."
