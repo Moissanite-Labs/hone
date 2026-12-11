@@ -176,6 +176,7 @@ class GaugeQuantLinear(GaugeSphereLinear):
         per_channel_scale: bool = True,
         init_scale: float = 1.0,
         eps: float = 1e-8,
+        spectral_bound: float = 0.0,
     ) -> None:
         super().__init__(
             in_features=in_features,
@@ -192,10 +193,17 @@ class GaugeQuantLinear(GaugeSphereLinear):
         self.use_wishart_quant = use_wishart_quant
         self.wishart_a_rel = wishart_a_rel
         self.ema_decay = ema_decay
+        self.spectral_bound = float(spectral_bound)
 
         self.register_buffer("act_sq_ema", torch.ones(in_features, dtype=torch.float32))
         self.register_buffer("cb_q2", torch.tensor(CODEBOOK_Q2, dtype=torch.float32), persistent=False)
         self.register_buffer("cb_q4", torch.tensor(CODEBOOK_Q4, dtype=torch.float32), persistent=False)
+        if self.spectral_bound > 0.0:
+            u_init = torch.randn(out_features, dtype=torch.float32)
+            u_init = u_init / u_init.norm().clamp_min(1e-8)
+            self.register_buffer("sn_u", u_init, persistent=False)
+        else:
+            self.register_buffer("sn_u", None, persistent=False)
 
     @torch.no_grad()
     def _update_curvature_ema(self, x: torch.Tensor) -> None:
@@ -248,9 +256,28 @@ class GaugeQuantLinear(GaugeSphereLinear):
                 out["row_scale"] = total_scale.detach().cpu().float().numpy().reshape(-1).copy()
             return out
 
+    def _apply_spectral_bound(self, w_eff: torch.Tensor) -> torch.Tensor:
+        """1-step power-iteration spectral-norm upper bound ||W||_2 <= spectral_bound."""
+        if self.spectral_bound <= 0.0 or self.sn_u is None:
+            return w_eff
+        wf = w_eff.float()
+        with torch.no_grad():
+            u = self.sn_u.to(device=wf.device, dtype=torch.float32)
+            v = torch.mv(wf.t(), u)
+            v = v / v.norm().clamp_min(1e-8)
+            u_new = torch.mv(wf, v)
+            u_new = u_new / u_new.norm().clamp_min(1e-8)
+            if self.training:
+                self.sn_u.copy_(u_new)
+        sigma = torch.dot(u_new, torch.mv(wf, v)).abs()
+        scale = torch.clamp(sigma / self.spectral_bound, min=1.0)
+        return (wf / scale).to(w_eff.dtype)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         self._update_curvature_ema(x)
         w_eff, _, _ = self._quantized_weight_and_codes()
+        if self.spectral_bound > 0.0:
+            w_eff = self._apply_spectral_bound(w_eff)
         w_eff = w_eff.to(x.dtype)
         b = self.bias.to(x.dtype) if self.bias is not None else None
         return F.linear(x, w_eff, b)

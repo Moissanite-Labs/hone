@@ -107,6 +107,13 @@ class HoneConfig:
     # H14: O(1)-memory implicit fixed-point / phantom-gradient adjoint
     implicit_adjoint: bool = False
     phantom_grad_steps: int = 1
+    # H14a-Contractive: Law-2 steelman Banach contractive fixed-point operator
+    contractive_implicit: bool = False
+    contractive_gamma: float = 0.75
+    contractive_damping: float = 0.80
+    contractive_spectral_norm: bool = True
+    contractive_spec_bound: float = 2.5
+    contractive_unrolled: bool = False
 
     # Baseline Transformer control (only used by BaselineTransformer)
     n_baseline_layers: int = 6

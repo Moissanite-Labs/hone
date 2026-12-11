@@ -509,6 +509,50 @@ def test_h8_woodbury_context_compiler_and_phase2_hooks() -> None:
     _check(g_err < 1e-12, f"H10 DataGaugeQuotient sign/scale invariance violated: err={g_err}")
 
 
+def test_h14a_contractive_steelman() -> None:
+    """Verify H14a-Contractive Banach contraction ratio q<1, finite embedding/block grads, and early exit."""
+    torch.manual_seed(14)
+    cfg = make_scale0_cpu_config(
+        contractive_implicit=True,
+        contractive_gamma=0.75,
+        contractive_damping=0.80,
+        contractive_spectral_norm=True,
+        contractive_spec_bound=2.5,
+        phantom_grad_steps=1,
+    )
+    model = HoneModel(cfg)
+    x = torch.randint(0, cfg.vocab_size, (3, 24))
+    y = torch.randint(0, cfg.vocab_size, (3, 24))
+    model.train()
+    logits, aux = model(x)
+    loss, _ = compute_hone_loss(logits, y, aux, cfg)
+    loss.backward()
+
+    _check(torch.isfinite(loss).item(), "H14a-Contractive non-finite loss")
+    _check(model.tok_emb.weight.grad is not None and float(model.tok_emb.weight.grad.abs().sum().item()) > 0.0,
+           "H14a-Contractive zero tok_emb grad")
+    _check(model.core.blocks[0].attn.wq.weight.grad is not None and float(model.core.blocks[0].attn.wq.weight.grad.abs().sum().item()) > 0.0,
+           "H14a-Contractive zero block grad")
+    q_mean = float(aux["mean_contraction_q"].item())
+    _check(0.0 < q_mean < 1.0, f"H14a-Contractive failed Banach contraction q<1: q={q_mean}")
+    r_norms = aux["residual_norms"].detach().float()
+    _check(float(r_norms[..., -1].mean().item()) < float(r_norms[..., 0].mean().item()),
+           "H14a-Contractive residual norms did not decay across steps")
+
+    # Verify spectral norm bound holds on bounded linear layer
+    lin = model.core.blocks[0].attn.wo
+    w_eff = lin._apply_spectral_bound(lin._quantized_weight_and_codes()[0]).detach().float()
+    s_max = float(torch.linalg.svdvals(w_eff)[0].item())
+    _check(s_max <= cfg.contractive_spec_bound + 0.15, f"Spectral bound violated: sigma={s_max}")
+
+    # Eval early-exit check
+    model.eval()
+    with torch.no_grad():
+        logits_ee, aux_ee = model(x, early_exit_eval=True)
+    _check(torch.isfinite(logits_ee).all().item(), "H14a-Contractive eval early-exit non-finite")
+    _check(1.0 <= float(aux_ee["mean_steps"].item()) <= float(cfg.k_max), "H14a-Contractive eval steps out of range")
+
+
 def main() -> None:
     tests: List[Tuple[str, Callable[[], None]]] = [
         ("H2_gauge_invariance", test_h2_gauge_invariance),
@@ -520,6 +564,7 @@ def main() -> None:
         ("H11_butterfly_exact_orthogonality", test_h11_butterfly_exact_orthogonality),
         ("H12_delta_sparse_and_H13_proximal", test_h12_delta_sparse_and_h13_proximal_projection),
         ("H14_implicit_adjoint_and_skill_patch", test_h14_implicit_adjoint_and_skill_patch_verifier),
+        ("H14a_contractive_steelman", test_h14a_contractive_steelman),
         ("H8_woodbury_and_H9_H10_phase2_hooks", test_h8_woodbury_context_compiler_and_phase2_hooks),
         ("Scale1_accounting_and_Scale0_e2e", test_scale1_iso_param_iso_flop_accounting_and_scale0_end_to_end),
     ]

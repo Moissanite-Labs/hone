@@ -50,6 +50,11 @@ def _make_core_linear(
             init_scale=init_scale,
             eps=cfg.gauge_eps,
         )
+    spec_bound = 0.0
+    if cfg.contractive_implicit and cfg.contractive_spectral_norm and cfg.contractive_spec_bound > 0.0:
+        # Preserve aspect-ratio scaling for rectangular FFN expansions while capping spectral norm
+        aspect = math.sqrt(max(1.0, float(out_features) / float(max(1, in_features))))
+        spec_bound = float(cfg.contractive_spec_bound) * aspect
     return GaugeQuantLinear(
         in_features,
         out_features,
@@ -61,6 +66,7 @@ def _make_core_linear(
         ema_decay=cfg.quant_ema_decay,
         init_scale=init_scale,
         eps=cfg.gauge_eps,
+        spectral_bound=spec_bound,
     )
 
 
@@ -268,7 +274,7 @@ class RefinementBlock(nn.Module):
 
     def __init__(self, cfg: HoneConfig) -> None:
         super().__init__()
-        eff_depth = max(1, cfg.n_core_layers * cfg.k_fixed)
+        eff_depth = max(1, cfg.n_core_layers if cfg.contractive_implicit else cfg.n_core_layers * cfg.k_fixed)
         init_out_scale = 1.0 / math.sqrt(2.0 * float(eff_depth))
         self.norm1 = make_norm(
             cfg.d_model, use_sphere_norm=cfg.use_sphere_norm, eps=cfg.gauge_eps,
@@ -387,6 +393,15 @@ class IterativeRefinementCore(nn.Module):
         # H14a: O(1)-memory implicit fixed-point / phantom-gradient adjoint
         self.implicit_adjoint = cfg.implicit_adjoint
         self.phantom_grad_steps = max(1, int(cfg.phantom_grad_steps))
+        # H14a-Contractive: Law-2 steelman Banach input-injected contractive fixed point
+        self.contractive_implicit = cfg.contractive_implicit
+        self.contractive_gamma = float(cfg.contractive_gamma)
+        self.contractive_damping = float(cfg.contractive_damping)
+        self.contractive_unrolled = bool(cfg.contractive_unrolled)
+        if self.contractive_implicit:
+            self.contractive_out_scale = nn.Parameter(torch.tensor(1.0, dtype=torch.float32))
+        else:
+            self.register_parameter("contractive_out_scale", None)
 
         # H4: Learned differentiable halting gate combining latent state + centered log residual norm
         self.halt_norm = make_norm(cfg.d_model, use_sphere_norm=cfg.use_sphere_norm, eps=cfg.gauge_eps)
@@ -458,6 +473,162 @@ class IterativeRefinementCore(nn.Module):
 
         return x_next, step_aux
 
+    def _apply_contractive_step(
+        self,
+        z_prev: torch.Tensor,
+        x0: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        constraint_fn: Optional[Callable[[torch.Tensor, int], torch.Tensor]] = None,
+    ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+        """H14a-Contractive step: T_theta(z; x_0) = R_theta(x_0 + gamma * z) with Banach damping.
+
+        Explicitly injects x_0 at every iteration (preventing unigram collapse under contraction),
+        contracts feedback z by gamma in (0.5, 0.85) so dT/dz = gamma * dR/du, and applies
+        Krasnoselskii-Mann damping z_{k+1} = (1 - eta) * z_k + eta * T_theta(z_k; x_0).
+        """
+        u_in = x0 + self.contractive_gamma * z_prev
+        h = u_in
+        for blk in self.blocks:
+            h = blk(h, cos, sin)
+        step_aux: Dict[str, torch.Tensor] = {}
+        if self.memory is not None:
+            m_delta, mem_aux = self.memory(h)
+            h = h + m_delta
+            step_aux.update(mem_aux)
+        if self.woodbury_ctx is not None:
+            w_delta, wb_aux = self.woodbury_ctx(h)
+            h = h + w_delta
+            step_aux.update(wb_aux)
+
+        t_val = h - u_in  # Pure step-invariant residual operator R_theta(x_0 + gamma * z_prev)
+        eta = self.contractive_damping
+        z_next = (1.0 - eta) * z_prev + eta * t_val
+        delta = z_next - z_prev
+
+        with torch.no_grad():
+            rms_ref = torch.sqrt((x0 + z_prev).float().pow(2).mean(dim=-1, keepdim=True) + 1e-8)
+            active_mask = (delta.float().abs() > (self.delta_sparse_eps * rms_ref))
+            step_aux["delta_active_frac"] = active_mask.float().mean()
+
+        if self.delta_sparse_mode:
+            delta_hard = delta * active_mask.to(delta.dtype)
+            delta = delta + (delta_hard - delta).detach() if self.training else delta_hard
+            z_next = z_prev + delta
+
+        proj = constraint_fn if constraint_fn is not None else self.prox_proj
+        if proj is not None:
+            x_cand = x0 + z_next
+            with torch.no_grad():
+                x_proj_chk = proj(x_cand.detach(), 0)
+                v_before = (
+                    torch.linalg.vector_norm((x_cand.detach() - x_proj_chk).float(), dim=-1)
+                    / torch.linalg.vector_norm(x_cand.detach().float(), dim=-1).clamp_min(1e-6)
+                ).mean()
+            x_proj = proj(x_cand, 0)
+            z_next = x_proj - x0
+            with torch.no_grad():
+                x_reproj = proj(x_proj.detach(), 0)
+                v_after = (
+                    torch.linalg.vector_norm((x_proj.detach() - x_reproj).float(), dim=-1)
+                    / torch.linalg.vector_norm(x_proj.detach().float(), dim=-1).clamp_min(1e-6)
+                ).mean()
+            step_aux["prox_violation_before"] = v_before
+            step_aux["prox_violation_after"] = v_after
+
+        return z_next, step_aux
+
+    def _forward_contractive(
+        self,
+        x: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        early_exit_eval: bool = False,
+        constraint_fn: Optional[Callable[[torch.Tensor, int], torch.Tensor]] = None,
+    ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+        """Banach contractive fixed-point solver with O(1)-VRAM warm-started phantom gradients."""
+        B, T, _ = x.shape
+        z = torch.zeros_like(x)
+        res_norms: List[torch.Tensor] = []
+        raw_step_norms: List[torch.Tensor] = []
+        active_fracs: List[torch.Tensor] = []
+        last_step_aux: Dict[str, torch.Tensor] = {}
+
+        use_phantom = self.training and (not self.contractive_unrolled)
+        m_grad = min(self.k_max, max(1, self.phantom_grad_steps))
+        n_nograd = max(0, self.k_max - m_grad) if use_phantom else 0
+
+        still_running = torch.ones((B, T), device=x.device, dtype=torch.bool)
+        steps_taken = torch.zeros((B, T), device=x.device, dtype=torch.float32)
+
+        for k in range(self.k_max):
+            if early_exit_eval and (not self.training) and (not still_running.any()):
+                zero_bt = torch.zeros((B, T), device=x.device, dtype=torch.float32)
+                res_norms.append(zero_bt)
+                active_fracs.append(torch.tensor(0.0, device=x.device))
+                continue
+
+            if k < n_nograd:
+                with torch.no_grad():
+                    z_next, last_step_aux = self._apply_contractive_step(z, x, cos, sin, constraint_fn=constraint_fn)
+            else:
+                if k == n_nograd and n_nograd > 0:
+                    z = z.detach()
+                z_next, last_step_aux = self._apply_contractive_step(z, x, cos, sin, constraint_fn=constraint_fn)
+
+            diff_norm = torch.linalg.vector_norm((z_next - z).float(), dim=-1)
+            base_norm = torch.linalg.vector_norm((x + z).float(), dim=-1) + 1e-6
+            r_k = diff_norm / base_norm
+            res_norms.append(r_k)
+            raw_step_norms.append(diff_norm.detach())
+            active_fracs.append(last_step_aux["delta_active_frac"])
+
+            if early_exit_eval and (not self.training):
+                mask_f = still_running.unsqueeze(-1).to(z.dtype)
+                z = torch.where(mask_f > 0.5, z_next, z)
+                steps_taken = steps_taken + still_running.float()
+                still_running = still_running & (r_k >= self.residual_halt_thresh)
+            else:
+                z = z_next
+                steps_taken = steps_taken + 1.0
+
+        h_out = x + (self.contractive_out_scale.to(x.dtype) * z if self.contractive_out_scale is not None else z)
+        af_stack = torch.stack(active_fracs)
+        r_stack = torch.stack(res_norms, dim=-1)
+
+        # Empirical Banach contraction ratio q_k = ||z_{k+1} - z_k|| / ||z_k - z_{k-1}||
+        if len(raw_step_norms) >= 2:
+            ratios = [
+                (raw_step_norms[i] / raw_step_norms[i - 1].clamp_min(1e-6)).mean()
+                for i in range(1, len(raw_step_norms))
+            ]
+            contraction_ratios = torch.stack(ratios)
+            mean_contraction_q = contraction_ratios.mean()
+            last_contraction_q = contraction_ratios[-1]
+        else:
+            contraction_ratios = torch.ones((1,), device=x.device)
+            mean_contraction_q = torch.tensor(1.0, device=x.device)
+            last_contraction_q = torch.tensor(1.0, device=x.device)
+
+        aux: Dict[str, torch.Tensor] = {
+            "expected_steps": steps_taken,
+            "mean_steps": steps_taken.mean(),
+            "residual_norms": r_stack,
+            "halt_probs": F.one_hot(
+                (steps_taken.long().clamp(1, self.k_max) - 1),
+                num_classes=self.k_max,
+            ).float(),
+            "delta_active_per_step": af_stack,
+            "delta_active_mean": af_stack.mean(),
+            "delta_active_decay_ratio": af_stack[-1] / af_stack[0].clamp_min(1e-6),
+            "contraction_ratios": contraction_ratios,
+            "mean_contraction_q": mean_contraction_q,
+            "last_contraction_q": last_contraction_q,
+            "final_residual_norm": r_stack[..., -1].mean().detach(),
+        }
+        aux.update(last_step_aux)
+        return h_out, aux
+
     def forward(
         self,
         x: torch.Tensor,
@@ -466,6 +637,9 @@ class IterativeRefinementCore(nn.Module):
     ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
         B, T, _ = x.shape
         cos, sin = self.rope.get_cos_sin(T, device=x.device, dtype=x.dtype)
+
+        if self.contractive_implicit:
+            return self._forward_contractive(x, cos, sin, early_exit_eval=early_exit_eval, constraint_fn=constraint_fn)
 
         if not self.adaptive_depth:
             # Matched fixed-depth uniform null (exact K_fixed steps for all tokens)
