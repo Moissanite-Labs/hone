@@ -208,12 +208,10 @@ def main() -> None:
         train_ds, val_ds, dataset_meta = load_wikitext_bpe(
             vocab_size=base_cfg.vocab_size,
             seq_len=base_cfg.max_seq_len,
-            seed=args.seed,
         )
 
     unigram_ppl = compute_unigram_floor_ppl(train_ds.tokens, val_ds.tokens, base_cfg.vocab_size)
-    rng_val = np.random.default_rng(args.seed + 777)
-    val_batches = [val_ds.sample_batch(batch_size, rng_val, device) for _ in range(args.val_batches)]
+    val_batches = val_ds.iter_eval_batches(batch_size=batch_size, max_batches=args.val_batches, device=device)
 
     t_start = time.perf_counter()
     results_arms: List[Dict[str, Any]] = []
