@@ -29,8 +29,9 @@ import os
 import resource
 import sys
 import time
+import zlib
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
@@ -57,6 +58,7 @@ from hone.plasticity import (
     export_wishart_skill_patch,
     verify_wishart_skill_patch,
 )
+from hone.quant_sram import GaugeQuantLinear
 
 
 def _seed_all(seed: int) -> None:
@@ -91,7 +93,8 @@ def build_ablation_arms(base_cfg: HoneConfig, include_layer2: bool = True, suite
     if include_layer2:
         arms.extend([
             ("Unlock-H11-Butterfly", "hone", base_cfg.clone(quant_mode="none", use_butterfly_linear=True, butterfly_stacks=2)),
-            ("Unlock-H12-DeltaSparse", "hone", base_cfg.clone(quant_mode="none", delta_sparse_mode=True, delta_sparse_eps=0.05)),
+            ("Unlock-H12-DeltaSparse", "hone", base_cfg.clone(quant_mode="none", delta_sparse_mode=True, delta_sparse_eps=0.05, delta_sparse_random_null=False)),
+            ("Null-H12-RandomMask", "hone", base_cfg.clone(quant_mode="none", delta_sparse_mode=True, delta_sparse_eps=0.05, delta_sparse_random_null=True)),
             ("Unlock-H13-ProximalProj", "hone", base_cfg.clone(quant_mode="none", use_proximal_projection=True, proximal_constraint="typed_sphere", proximal_groups=4)),
             ("Unlock-H14-ImplicitAdjoint", "hone", base_cfg.clone(quant_mode="none", implicit_adjoint=True, phantom_grad_steps=1)),
         ])
@@ -265,6 +268,10 @@ def train_lm_arm(
     for extra_k in ("delta_active_per_step", "delta_active_mean", "delta_active_decay_ratio", "prox_violation_before", "prox_violation_after"):
         if extra_k in val_std:
             summary[extra_k] = val_std[extra_k]
+    if cfg.delta_sparse_mode and "delta_active_mean" in val_std:
+        summary["delta_sparse_implied_core_flops_per_tok"] = int(
+            round(realized_profile["non_emb_flops_per_tok"] * float(val_std["delta_active_mean"]))
+        )
     return model, summary
 
 
@@ -408,6 +415,21 @@ def train_algorithmic_arm(
     return model, summary
 
 
+def _tamper_patch_payload_b64(patch_bytes: bytes) -> bytes:
+    """Decompress a skill patch, flip one base64 char inside a layer payload, and re-compress cleanly."""
+    env = json.loads(zlib.decompress(patch_bytes).decode("utf-8"))
+    layers = env["layers"]
+    first_key = next(iter(layers.keys()))
+    b64 = layers[first_key]["a_int8_b64"]
+    # Pick a non-padding character and replace it with a distinct valid base64 character
+    idx = 0
+    orig = b64[idx]
+    repl = "B" if orig != "B" else "C"
+    layers[first_key]["a_int8_b64"] = repl + b64[1:]
+    raw_json = json.dumps(env, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return zlib.compress(raw_json, level=9)
+
+
 def run_h7_plasticity_experiment(
     anchor_model: nn.Module,
     gen: AlgorithmicMultiTaskGenerator,
@@ -417,8 +439,9 @@ def run_h7_plasticity_experiment(
     lr: float,
     device: torch.device,
     use_amp: bool,
+    lr_grid: Optional[Sequence[float]] = None,
 ) -> Dict[str, Any]:
-    """H7 controlled ablation: Wishart-Orth (a_rel=0.05) vs Random-LoRA vs a=0 collapse control."""
+    """H7 controlled ablation: Wishart-Orth vs matched-spectrum random-orth vs Random-LoRA vs a=0 zero-projector."""
     pre_anchor = eval_algorithmic(anchor_model, gen, cfg, n_batches=12, batch_size=batch_size, device=device, use_amp=use_amp, skill_b=False, seed=7777)
     pre_skillb = eval_algorithmic(anchor_model, gen, cfg, n_batches=12, batch_size=batch_size, device=device, use_amp=use_amp, skill_b=True, seed=8888)
 
@@ -434,87 +457,110 @@ def run_h7_plasticity_experiment(
     cal_batches = [gen.sample_anchor_batch(batch_size, rng_cal, device).input_ids for _ in range(16)]
     grams = collect_anchor_grams(anchor_model, target_names, cal_batches)
 
+    lrs_to_try = [float(x) for x in lr_grid] if lr_grid else [float(lr)]
     modes_out: Dict[str, Any] = {
         "pre_adapt_anchor_acc": pre_anchor["overall_acc"],
         "pre_adapt_anchor_ce": pre_anchor["val_ce"],
         "pre_adapt_skillb_acc": pre_skillb["overall_acc"],
         "n_adapted_layers": len(target_names),
+        "lr_grid": lrs_to_try,
         "arms": {},
     }
 
-    for mode in ("wishart_orth", "random_lora", "a0_collapse"):
-        m_copy = copy.deepcopy(anchor_model).to(device)
-        adapters, proj_stats = attach_wishart_adapters(
-            m_copy,
-            grams,
-            mode=mode,  # type: ignore[arg-type]
-            rank=cfg.plasticity_rank,
-            alpha=float(cfg.plasticity_rank * 2),
-            a_rel=cfg.wishart_a_rel,
-        )
-        trainable = [p for p in m_copy.parameters() if p.requires_grad]
-        opt = torch.optim.AdamW(trainable, lr=lr, weight_decay=0.0)
-        rng_tr = np.random.default_rng(cfg.seed + 5000)
+    for mode in ("wishart_orth", "random_orth_matched", "random_lora", "a0_collapse"):
+        best_arm_result: Optional[Dict[str, Any]] = None
+        lr_sweep_records: List[Dict[str, Any]] = []
 
-        m_copy.train()
-        for _ in range(adapt_steps):
-            batch = gen.sample_skillb_batch(batch_size, rng_tr, device)
-            opt.zero_grad(set_to_none=True)
-            with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_amp):
-                logits, aux = m_copy(batch.input_ids)
-                loss, _ = compute_hone_loss(logits, batch.targets, aux, cfg.clone(ponder_loss_weight=0.0, contraction_loss_weight=0.0))
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(trainable, 1.0)
-            opt.step()
+        for trial_lr in lrs_to_try:
+            m_copy = copy.deepcopy(anchor_model).to(device)
+            adapters, proj_stats = attach_wishart_adapters(
+                m_copy,
+                grams,
+                mode=mode,  # type: ignore[arg-type]
+                rank=cfg.plasticity_rank,
+                alpha=float(cfg.plasticity_rank * 2),
+                a_rel=cfg.wishart_a_rel,
+                seed=cfg.seed,
+            )
+            trainable = [p for p in m_copy.parameters() if p.requires_grad]
+            opt = torch.optim.AdamW(trainable, lr=trial_lr, weight_decay=0.0)
+            rng_tr = np.random.default_rng(cfg.seed + 5000)
 
-        post_anchor = eval_algorithmic(m_copy, gen, cfg, n_batches=12, batch_size=batch_size, device=device, use_amp=use_amp, skill_b=False, seed=7777)
-        post_skillb = eval_algorithmic(m_copy, gen, cfg, n_batches=12, batch_size=batch_size, device=device, use_amp=use_amp, skill_b=True, seed=8888)
+            m_copy.train()
+            for _ in range(adapt_steps):
+                batch = gen.sample_skillb_batch(batch_size, rng_tr, device)
+                opt.zero_grad(set_to_none=True)
+                with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_amp):
+                    logits, aux = m_copy(batch.input_ids)
+                    loss, _ = compute_hone_loss(logits, batch.targets, aux, cfg.clone(ponder_loss_weight=0.0, contraction_loss_weight=0.0))
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+                opt.step()
 
-        anchor_drop = round(pre_anchor["overall_acc"] - post_anchor["overall_acc"], 4)
-        anchor_ce_drift = round(post_anchor["val_ce"] - pre_anchor["val_ce"], 5)
-        skillb_gain = round(post_skillb["overall_acc"] - pre_skillb["overall_acc"], 4)
-        mean_eff_rank = float(np.mean([s["effective_plastic_rank"] for s in proj_stats.values()]))
-        mean_trace_ratio = float(np.mean([s["trace_ratio"] for s in proj_stats.values()]))
+            post_anchor = eval_algorithmic(m_copy, gen, cfg, n_batches=12, batch_size=batch_size, device=device, use_amp=use_amp, skill_b=False, seed=7777)
+            post_skillb = eval_algorithmic(m_copy, gen, cfg, n_batches=12, batch_size=batch_size, device=device, use_amp=use_amp, skill_b=True, seed=8888)
 
-        # H14b: Export & independently verify proof-carrying kilobyte skill patch
-        patch_bytes, receipt = export_wishart_skill_patch(
-            m_copy,
-            grams,
-            skill_name=f"skillb_{mode}",
-            a_rel=cfg.wishart_a_rel,
-            max_anchor_leakage_bound=0.12,
-            metrics={
-                "anchor_pre_acc": pre_anchor["overall_acc"],
-                "anchor_post_acc": post_anchor["overall_acc"],
-                "skill_pre_acc": pre_skillb["overall_acc"],
-                "skill_post_acc": post_skillb["overall_acc"],
-            },
-        )
-        ok_ver, ver_info = verify_wishart_skill_patch(patch_bytes, grams, max_anchor_leakage=0.12)
-        # Verify tamper detection on 1 flipped byte in payload
-        tampered = bytearray(patch_bytes)
-        tampered[-1] ^= 0xFF
-        tamper_ok, _ = verify_wishart_skill_patch(bytes(tampered), grams, max_anchor_leakage=0.12)
+            anchor_drop = round(pre_anchor["overall_acc"] - post_anchor["overall_acc"], 4)
+            anchor_ce_drift = round(post_anchor["val_ce"] - pre_anchor["val_ce"], 5)
+            skillb_gain = round(post_skillb["overall_acc"] - pre_skillb["overall_acc"], 4)
+            mean_eff_rank = float(np.mean([s["effective_plastic_rank"] for s in proj_stats.values()]))
+            mean_trace_ratio = float(np.mean([s["trace_ratio"] for s in proj_stats.values()]))
 
-        modes_out["arms"][mode] = {
-            "post_anchor_acc": post_anchor["overall_acc"],
-            "post_anchor_ce": post_anchor["val_ce"],
-            "anchor_forgetting_acc_drop": anchor_drop,
-            "anchor_ce_drift": anchor_ce_drift,
-            "post_skillb_acc": post_skillb["overall_acc"],
-            "skillb_acc_gain": skillb_gain,
-            "mean_effective_plastic_rank": round(mean_eff_rank, 2),
-            "mean_trace_ratio": round(mean_trace_ratio, 4),
-            "adapter_params": sum(p.numel() for p in trainable),
-            "h14_patch_bytes": len(patch_bytes),
-            "h14_patch_kib": round(len(patch_bytes) / 1024.0, 2),
-            "h14_patch_verified": ok_ver,
-            "h14_patch_max_leakage": ver_info.get("max_verified_leakage", -1.0),
-            "h14_patch_mean_leakage": ver_info.get("mean_verified_leakage", -1.0),
-            "h14_tamper_rejected": not tamper_ok,
-            "h14_patch_sha256": receipt.payload_sha256[:16],
-        }
-        del m_copy, adapters
+            # H14b: Export & independently verify kilobyte skill patch
+            patch_bytes, receipt = export_wishart_skill_patch(
+                m_copy,
+                grams,
+                skill_name=f"skillb_{mode}",
+                a_rel=cfg.wishart_a_rel,
+                max_anchor_leakage_bound=0.12,
+                metrics={
+                    "anchor_pre_acc": pre_anchor["overall_acc"],
+                    "anchor_post_acc": post_anchor["overall_acc"],
+                    "skill_pre_acc": pre_skillb["overall_acc"],
+                    "skill_post_acc": post_skillb["overall_acc"],
+                },
+            )
+            ok_ver, ver_info = verify_wishart_skill_patch(patch_bytes, grams, max_anchor_leakage=0.12)
+            # Exercise SHA-256 check directly by re-compressing a valid JSON envelope with one mutated payload char
+            tampered_bytes = _tamper_patch_payload_b64(patch_bytes)
+            tamper_ok, tamper_info = verify_wishart_skill_patch(tampered_bytes, grams, max_anchor_leakage=0.12)
+            tamper_sha_rejected = (not tamper_ok) and (tamper_info.get("reason") == "sha256_mismatch")
+
+            rec: Dict[str, Any] = {
+                "lr": trial_lr,
+                "post_anchor_acc": post_anchor["overall_acc"],
+                "post_anchor_ce": post_anchor["val_ce"],
+                "anchor_forgetting_acc_drop": anchor_drop,
+                "anchor_ce_drift": anchor_ce_drift,
+                "post_skillb_acc": post_skillb["overall_acc"],
+                "skillb_acc_gain": skillb_gain,
+                "mean_effective_plastic_rank": round(mean_eff_rank, 2),
+                "mean_trace_ratio": round(mean_trace_ratio, 4),
+                "adapter_params": sum(p.numel() for p in trainable),
+                "h14_patch_bytes": len(patch_bytes),
+                "h14_patch_kib": round(len(patch_bytes) / 1024.0, 2),
+                "h14_patch_verified": ok_ver,
+                "h14_all_zero_patch": bool(ver_info.get("all_zero_patch", False)),
+                "h14_patch_max_leakage": ver_info.get("max_verified_leakage", -1.0),
+                "h14_patch_mean_leakage": ver_info.get("mean_verified_leakage", -1.0),
+                "h14_tamper_rejected": tamper_sha_rejected,
+                "h14_tamper_reason": tamper_info.get("reason", ""),
+                "h14_patch_sha256": receipt.payload_sha256[:16],
+            }
+            lr_sweep_records.append({
+                "lr": trial_lr,
+                "post_anchor_acc": rec["post_anchor_acc"],
+                "post_skillb_acc": rec["post_skillb_acc"],
+                "anchor_forgetting_acc_drop": rec["anchor_forgetting_acc_drop"],
+            })
+            if best_arm_result is None or rec["post_skillb_acc"] > best_arm_result["post_skillb_acc"]:
+                best_arm_result = rec
+            del m_copy, adapters
+
+        if best_arm_result is not None:
+            if len(lrs_to_try) > 1:
+                best_arm_result["lr_sweep"] = lr_sweep_records
+            modes_out["arms"][mode] = best_arm_result
 
     return modes_out
 
@@ -662,6 +708,8 @@ def main() -> None:
     }
 
     quant_trained_model: Optional[nn.Module] = None
+    quant_checkpoint_source: str = "none"
+    post_hoc_tern_meta: Dict[str, Any] = {}
     if args.only_suite != "h7_h8_c11":
         # 1. Load Suite A LM dataset (needed for 'all', 'lm', and fixed-H14a verification inside 'algo_plus')
         if use_synthetic_lm:
@@ -709,6 +757,7 @@ def main() -> None:
             )
             if arm_name == "Hone-Full-Ternary":
                 quant_trained_model = model.cpu()
+                quant_checkpoint_source = "trained_hone_full_ternary_lm"
             else:
                 del model
             if device.type == "cuda":
@@ -745,18 +794,22 @@ def main() -> None:
             eval_batches=20 if args.scale == "scale1" else 4,
         )
         report["suite_b_algo"]["arms"].append(res)
+        b1_e = res["per_task"].get("B1_mod_easy_1hop", {}).get("acc", 0.0)
         b1_h = res["per_task"].get("B1_mod_hard_3_4hop", {}).get("acc", 0.0)
+        b2_1 = res["per_task"].get("B2_mem_1hop", {}).get("acc", 0.0)
         b2_3 = res["per_task"].get("B2_mem_3hop", {}).get("acc", 0.0)
         b3_f = res["per_task"].get("B3_fact_kb_512", {}).get("acc", 0.0)
         print(
-            f"  [ALGO] {arm_name:26s} | acc={res['overall_acc']:.3f} | B1_hard={b1_h:.3f} | B2_3hop={b2_3:.3f} "
-            f"| B3_fact={b3_f:.3f} | dK={res['adaptive_step_delta_hard_minus_easy']:+.2f} | {time.perf_counter()-t_arm:.1f}s",
+            f"  [ALGO] {arm_name:26s} | acc={res['overall_acc']:.3f} | B1_easy={b1_e:.3f} | B1_hard={b1_h:.3f} "
+            f"| B2_1hop={b2_1:.3f} | B2_3hop={b2_3:.3f} | B3_fact={b3_f:.3f} "
+            f"| dK={res['adaptive_step_delta_hard_minus_easy']:+.2f} | {time.perf_counter()-t_arm:.1f}s",
             flush=True,
         )
         if arm_name == "Hone-Full-BF16":
             anchor_model_for_h7 = model
         elif arm_name == "Hone-Full-Ternary" and quant_trained_model is None:
             quant_trained_model = model.cpu()
+            quant_checkpoint_source = "trained_hone_full_ternary_algo"
         else:
             del model
         if device.type == "cuda":
@@ -778,10 +831,26 @@ def main() -> None:
                 flush=True,
             )
         if quant_trained_model is None:
+            # Fallback when running --only-suite h7_h8_c11 without a QAT Hone-Full-Ternary run:
+            # explicitly record Suite-B accuracy BEFORE and AFTER post-hoc ternarisation of the BF16 anchor.
+            eval_n = 12 if args.scale == "scale1" else 4
+            pre_tern = eval_algorithmic(
+                anchor_model_for_h7, gen, base_algo_cfg, n_batches=eval_n, batch_size=algo_bs,
+                device=device, use_amp=use_amp, skill_b=False, seed=7777,
+            )
             quant_trained_model = anchor_model_for_h7.cpu()
             for mod in quant_trained_model.modules():
-                if hasattr(mod, "quant_mode") and getattr(mod, "quant_mode") == "none":
+                if isinstance(mod, GaugeQuantLinear) and mod.quant_mode == "none":
                     mod.quant_mode = "ternary"
+            post_tern = eval_algorithmic(
+                quant_trained_model, gen, base_algo_cfg, n_batches=eval_n, batch_size=algo_bs,
+                device=torch.device("cpu"), use_amp=False, skill_b=False, seed=7777,
+            )
+            quant_checkpoint_source = "post_hoc_ternarised_bf16_suite_b_anchor"
+            post_hoc_tern_meta = {
+                "pre_ternarisation_suite_b_acc": pre_tern["overall_acc"],
+                "post_ternarisation_suite_b_acc": post_tern["overall_acc"],
+            }
         else:
             del anchor_model_for_h7
         if device.type == "cuda":
@@ -800,13 +869,15 @@ def main() -> None:
             flush=True,
         )
 
-    # 4. Suite C C11 SRAM-Resident CPU Inference Benchmark (on real trained Hone-Full-Ternary weights + bank)
-    print("[Hone] Starting Suite C C11 SRAM-Resident CPU Benchmark", flush=True)
+    # 4. Suite C C11 SRAM-Resident CPU Inference Benchmark (exported weights + multi-layer bank)
+    print(f"[Hone] Starting Suite C C11 SRAM-Resident CPU Benchmark (source={quant_checkpoint_source})", flush=True)
     bank_res = run_bank_benchmark(**c11_cfg, seed=args.seed)
-    exported_res = (
-        benchmark_exported_model_weights(quant_trained_model, passes=25, seed=args.seed)
-        if quant_trained_model is not None else {"skipped": True}
-    )
+    if quant_trained_model is not None:
+        exported_res = benchmark_exported_model_weights(quant_trained_model, passes=25, seed=args.seed)
+        exported_res["checkpoint_source"] = quant_checkpoint_source
+        exported_res.update(post_hoc_tern_meta)
+    else:
+        exported_res = {"skipped": True, "checkpoint_source": quant_checkpoint_source}
     report["suite_c_c11_cpu"] = {
         "bank_benchmark": bank_res,
         "trained_weights_benchmark": exported_res,

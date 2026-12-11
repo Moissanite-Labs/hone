@@ -11,6 +11,7 @@ import torch.nn.functional as F
 
 from .config import HoneConfig
 from .gauge import GaugeSphereLinear, RotaryCache, StandardRMSNorm, apply_rope, make_norm
+from .quant_sram import GaugeQuantLinear
 from .refine import IterativeRefinementCore
 
 
@@ -51,13 +52,30 @@ class HoneModel(nn.Module):
         early_exit_eval: bool = False,
         constraint_fn: Optional[Callable[[torch.Tensor, int], torch.Tensor]] = None,
     ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
-        x = self.tok_emb(input_ids)
-        if self.cfg.use_sphere_norm:
-            x = self.in_norm(x)
-        h, aux = self.core(x, early_exit_eval=early_exit_eval, constraint_fn=constraint_fn)
-        h = self.out_norm(h)
-        logits = self.lm_head(h)
-        return logits, aux
+        # Defer Wishart curvature EMA updates until the full iterative forward pass finishes so
+        # shared refinement iterations k = 0..K_max-1 all see the same pre-batch EMA (strict train-mode causality).
+        deferred_layers = (
+            [
+                m for m in self.modules()
+                if isinstance(m, GaugeQuantLinear) and m.quant_mode != "none" and m.use_wishart_quant
+            ]
+            if self.training
+            else []
+        )
+        for m in deferred_layers:
+            m._defer_ema_update = True
+        try:
+            x = self.tok_emb(input_ids)
+            if self.cfg.use_sphere_norm:
+                x = self.in_norm(x)
+            h, aux = self.core(x, early_exit_eval=early_exit_eval, constraint_fn=constraint_fn)
+            h = self.out_norm(h)
+            logits = self.lm_head(h)
+            return logits, aux
+        finally:
+            for m in deferred_layers:
+                m.flush_curvature_ema()
+                m._defer_ema_update = False
 
 
 # --------------------------------------------------------------------------- #

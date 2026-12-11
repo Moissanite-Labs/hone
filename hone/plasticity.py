@@ -1,4 +1,4 @@
-"""H7: Wishart-Pullback Orthogonal Micro-Plasticity vs Random-LoRA & a=0 Collapse Controls.
+"""H7: Wishart-Pullback Orthogonal Micro-Plasticity vs Matched-Spectrum, Random-LoRA & a=0 Controls.
 
 Computes the regularized anchor pullback metric:
     g_a = H_A + a * I,   where H_A = (1/N) X_A^T X_A,  a = a_rel * tr(H_A) / d_in
@@ -10,15 +10,21 @@ Wishart-pullback orthogonal complement operator:
 Controls:
 - "wishart_orth" (a_rel = 0.05): Smoothly preserves anchor directions (lambda_i >> a -> P_a -> 0)
   while preserving well-conditioned plasticity along orthogonal directions (lambda_i << a -> P_a -> 1).
+- "random_orth_matched": Matched-spectrum random orthogonal projector Q diag(a / (lambda_i + a)) Q^T
+  with Haar-random Q in O(d_in), matching wishart_orth's exact trace_ratio and effective_plastic_rank
+  while decoupling projector directions from the anchor Gram eigenvectors (isolates geometry vs norm scaling).
 - "random_lora": Standard unprojected LoRA (P = I) measuring catastrophic forgetting baseline.
-- "a0_collapse": Unregularized a = 0 exact nullspace projector P_0 = I - V_r V_r^T demonstrating
-  plasticity collapse when anchor activations span the input space (full-rank background variance).
+- "a0_collapse": By-construction full-rank zero-projector control P_0 = I - V_r V_r^T. Whenever all
+  empirical Gram eigenvalues exceed rank_tol * max_ev, P_0 == 0 identically before training starts,
+  so zero adapter updates and 0.0 forgetting are algebraic consequences of the construction rather
+  than empirical training outcomes.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import math
 import zlib
@@ -31,7 +37,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
-PlasticityMode = Literal["wishart_orth", "random_lora", "a0_collapse"]
+PlasticityMode = Literal["wishart_orth", "random_orth_matched", "random_lora", "a0_collapse"]
 
 
 def compute_pullback_projector(
@@ -39,18 +45,20 @@ def compute_pullback_projector(
     mode: PlasticityMode = "wishart_orth",
     a_rel: float = 0.05,
     rank_tol: float = 1e-6,
+    seed: int = 42,
 ) -> Tuple[torch.Tensor, Dict[str, float]]:
     """Compute exact symmetric pullback complement projector P in FP64.
 
     Args:
         gram: [d_in, d_in] symmetric PSD empirical pullback metric H_A = (1/N) X_A^T X_A.
-        mode: "wishart_orth", "random_lora", or "a0_collapse".
+        mode: "wishart_orth", "random_orth_matched", "random_lora", or "a0_collapse".
         a_rel: Relative Wishart ridge scale (default 0.05).
         rank_tol: Relative eigenvalue cutoff for exact a=0 nullspace projector.
+        seed: Deterministic seed used by "random_orth_matched" for Haar-random Q in O(d_in).
 
     Returns:
         P: [d_in, d_in] float32 projector matrix.
-        stats: spectral diagnostics (a_abs, effective_plastic_rank, anchor_suppression, trace_P).
+        stats: spectral diagnostics (a_abs, effective_plastic_rank, anchor_leakage_top1, trace_ratio).
     """
     d = gram.shape[0]
     if gram.shape != (d, d):
@@ -96,9 +104,31 @@ def compute_pullback_projector(
             "trace_ratio": eff_rank / float(d),
         }
 
+    if mode == "random_orth_matched":
+        # Exact same eigenvalue spectrum as wishart_orth conjugated by a seeded Haar-random Q in O(d).
+        a_abs = max(a_rel * (tr_h / float(d)), 1e-12)
+        p_evals = a_abs / (evals + a_abs)
+        g = torch.Generator(device="cpu")
+        g.manual_seed(int(seed))
+        z = torch.randn((d, d), generator=g, dtype=torch.float64)
+        q_mat, r_mat = torch.linalg.qr(z)
+        signs = torch.sign(torch.diag(r_mat))
+        signs = torch.where(signs == 0, torch.ones_like(signs), signs)
+        q_mat = (q_mat * signs.unsqueeze(0)).to(device=device)
+        P64 = (q_mat * p_evals.unsqueeze(0)) @ q_mat.t()
+        v_max = evecs[:, -1]
+        top1_leak = float((v_max @ P64 @ v_max).item())
+        eff_rank = float(p_evals.sum().item())
+        return P64.float(), {
+            "a_abs": float(a_abs),
+            "effective_plastic_rank": eff_rank,
+            "anchor_leakage_top1": top1_leak,
+            "trace_ratio": eff_rank / float(d),
+        }
+
     if mode == "a0_collapse":
-        # Unregularized exact nullspace projector P_0 = I - V_r V_r^T
-        # Any direction with lambda_i > rank_tol * max_ev is projected strictly to 0.
+        # By-construction full-rank zero-projector control P_0 = I - V_r V_r^T.
+        # Any direction with lambda_i > rank_tol * max_ev is projected strictly to 0 before training.
         cutoff = rank_tol * max_ev
         p_evals = torch.where(evals > cutoff, torch.zeros_like(evals), torch.ones_like(evals))
         P64 = (evecs * p_evals.unsqueeze(0)) @ evecs.t()
@@ -216,8 +246,9 @@ def attach_wishart_adapters(
     alpha: float = 16.0,
     a_rel: float = 0.05,
     rank_tol: float = 1e-6,
+    seed: int = 42,
 ) -> Tuple[List[WishartMicroAdapter], Dict[str, Dict[str, float]]]:
-    """Freeze base model and attach Wishart/LoRA/a=0 micro-adapters to named linear layers."""
+    """Freeze base model and attach Wishart/matched-random/LoRA/a=0 micro-adapters to named linear layers."""
     for p in model.parameters():
         p.requires_grad_(False)
 
@@ -225,9 +256,11 @@ def attach_wishart_adapters(
     adapters: List[WishartMicroAdapter] = []
     all_stats: Dict[str, Dict[str, float]] = {}
 
-    for name, gram in grams.items():
+    for idx, (name, gram) in enumerate(grams.items()):
         base = named[name]
-        proj, stats = compute_pullback_projector(gram, mode=mode, a_rel=a_rel, rank_tol=rank_tol)
+        proj, stats = compute_pullback_projector(
+            gram, mode=mode, a_rel=a_rel, rank_tol=rank_tol, seed=seed + idx
+        )
         adapter = WishartMicroAdapter(base, proj, rank=rank, alpha=alpha, mode=mode).to(gram.device)
         _set_module_by_name(model, name, adapter)
         adapters.append(adapter)
@@ -281,7 +314,13 @@ def compute_anchor_leakage_ratio(delta_w: torch.Tensor, gram: torch.Tensor) -> f
 
 @dataclass
 class WishartSkillPatchReceipt:
-    """Self-verifying certificate carried inside every kilobyte Wishart skill patch."""
+    """Integrity receipt carried inside every kilobyte Wishart skill patch.
+
+    Unkeyed mode stores `payload_sha256` covering canonical receipt metadata plus all layer tensors
+    (an integrity checksum against accidental corruption, not a cryptographic signature). When an
+    optional `hmac_key` is supplied, `hmac_sha256` authenticates the same canonical body with
+    HMAC-SHA256.
+    """
 
     schema: str
     skill_name: str
@@ -298,6 +337,19 @@ class WishartSkillPatchReceipt:
     skill_pre_acc: float
     skill_post_acc: float
     payload_sha256: str
+    hmac_sha256: Optional[str] = None
+
+
+def _canonical_patch_bytes(receipt_dict: Dict[str, Any], layers_dict: Dict[str, Any]) -> bytes:
+    """Serialize receipt metadata (excluding digest fields) and layer payloads canonically."""
+    receipt_meta = {
+        k: v for k, v in receipt_dict.items() if k not in ("payload_sha256", "hmac_sha256")
+    }
+    return json.dumps(
+        {"receipt": receipt_meta, "layers": layers_dict},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
 
 
 def export_wishart_skill_patch(
@@ -307,11 +359,13 @@ def export_wishart_skill_patch(
     a_rel: float = 0.05,
     max_anchor_leakage_bound: float = 0.15,
     metrics: Optional[Dict[str, float]] = None,
+    hmac_key: Optional[bytes] = None,
 ) -> Tuple[bytes, WishartSkillPatchReceipt]:
-    """Serialize all attached WishartMicroAdapters into a compressed kilobyte proof-carrying patch.
+    """Serialize all attached WishartMicroAdapters into a compressed kilobyte skill patch.
 
     Stores pre-projected A_eff = A @ P_a and B in compact row-wise INT8 + FP32 row scales
-    so ZERO d x d projector matrices need to be stored or transferred!
+    so no d x d projector matrices need to be stored or transferred. Covers both receipt
+    metadata and layer payloads with SHA-256 (and optional HMAC-SHA256 when hmac_key is given).
     """
     named = dict(model.named_modules())
     layers_payload: Dict[str, Any] = {}
@@ -356,12 +410,9 @@ def export_wishart_skill_patch(
     obs_max = max(leak_vals) if leak_vals else 0.0
     obs_mean = float(sum(leak_vals) / max(1, len(leak_vals))) if leak_vals else 0.0
 
-    canonical_body = json.dumps(layers_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    payload_sha256 = hashlib.sha256(canonical_body).hexdigest()
-
     m = metrics or {}
     receipt = WishartSkillPatchReceipt(
-        schema="hone-skill-patch-v1",
+        schema="hone-skill-patch-v2",
         skill_name=skill_name,
         mode=mode_seen,
         rank=rank_seen,
@@ -375,8 +426,14 @@ def export_wishart_skill_patch(
         anchor_post_acc=float(m.get("anchor_post_acc", 0.0)),
         skill_pre_acc=float(m.get("skill_pre_acc", 0.0)),
         skill_post_acc=float(m.get("skill_post_acc", 0.0)),
-        payload_sha256=payload_sha256,
+        payload_sha256="",
+        hmac_sha256=None,
     )
+    canonical_body = _canonical_patch_bytes(receipt.__dict__, layers_payload)
+    receipt.payload_sha256 = hashlib.sha256(canonical_body).hexdigest()
+    if hmac_key is not None:
+        receipt.hmac_sha256 = hmac.new(hmac_key, canonical_body, hashlib.sha256).hexdigest()
+
     envelope = {
         "receipt": receipt.__dict__,
         "layers": layers_payload,
@@ -390,14 +447,22 @@ def verify_wishart_skill_patch(
     patch_bytes: bytes,
     anchor_grams: Dict[str, torch.Tensor],
     max_anchor_leakage: Optional[float] = None,
+    hmac_key: Optional[bytes] = None,
+    require_hmac: bool = False,
+    reject_zero_patch: bool = True,
 ) -> Tuple[bool, Dict[str, Any]]:
-    """Cryptographically & spectrally verify a kilobyte Wishart skill patch before hot-swapping.
+    """Verify integrity, optional HMAC authentication, and spectral anchor leakage of a skill patch.
 
     Checks:
-    1. Valid zlib/JSON envelope & schema `hone-skill-patch-v1`.
-    2. Exact SHA-256 payload integrity match (rejects any bit-flip/tampering).
-    3. Independent recomputation of ||Delta W_l H_{A,l}^{1/2}||_F / (||Delta W_l||_F ||H_{A,l}^{1/2}||_2)
-       against anchor_grams on EVERY adapted layer <= max_anchor_leakage!
+    1. Valid zlib/JSON envelope and schema `hone-skill-patch-v2`.
+    2. Unkeyed SHA-256 integrity checksum covering canonical receipt metadata plus all layer tensors
+       (detects accidental corruption or partial edits; not a cryptographic signature on its own).
+    3. Optional HMAC-SHA256 authentication when `hmac_key` is supplied (or required via `require_hmac=True`).
+       Zero-trust peer exchange without a shared secret requires wrapping in an asymmetric signature (e.g. Ed25519).
+    4. Independent recomputation of ||Delta W_l H_{A,l}^{1/2}||_F / (||Delta W_l||_F ||H_{A,l}^{1/2}||_2)
+       against anchor_grams on every adapted layer <= max_anchor_leakage.
+    5. Non-zero check (when `reject_zero_patch=True`): flags and rejects degenerate all-zero patches
+       (such as full-rank `a0_collapse` controls) so zero Delta W does not count as a verifier pass.
     """
     try:
         envelope = json.loads(zlib.decompress(patch_bytes).decode("utf-8"))
@@ -406,22 +471,38 @@ def verify_wishart_skill_patch(
 
     receipt = envelope.get("receipt", {})
     layers = envelope.get("layers", {})
-    if receipt.get("schema") != "hone-skill-patch-v1":
+    if not isinstance(receipt, dict) or not isinstance(layers, dict):
+        return False, {"ok": False, "reason": "malformed_envelope"}
+    if receipt.get("schema") != "hone-skill-patch-v2":
         return False, {"ok": False, "reason": f"unsupported_schema: {receipt.get('schema')}"}
 
-    canonical_body = json.dumps(layers, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    canonical_body = _canonical_patch_bytes(receipt, layers)
     recomputed_sha = hashlib.sha256(canonical_body).hexdigest()
-    if recomputed_sha != receipt.get("payload_sha256"):
+    expected_sha = receipt.get("payload_sha256")
+    if not isinstance(expected_sha, str) or not hmac.compare_digest(recomputed_sha, expected_sha):
         return False, {
             "ok": False,
             "reason": "sha256_mismatch",
-            "expected": receipt.get("payload_sha256"),
+            "expected": expected_sha,
             "actual": recomputed_sha,
         }
+
+    hmac_verified = False
+    if hmac_key is not None or require_hmac:
+        if hmac_key is None:
+            return False, {"ok": False, "reason": "missing_hmac_key"}
+        rec_hmac = receipt.get("hmac_sha256")
+        if not isinstance(rec_hmac, str):
+            return False, {"ok": False, "reason": "missing_hmac"}
+        expected_hmac = hmac.new(hmac_key, canonical_body, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected_hmac, rec_hmac):
+            return False, {"ok": False, "reason": "hmac_mismatch"}
+        hmac_verified = True
 
     bound = float(max_anchor_leakage) if max_anchor_leakage is not None else float(receipt.get("max_anchor_leakage_bound", 0.15))
     verified_leaks: Dict[str, float] = {}
     violations: List[str] = []
+    max_dw_fro = 0.0
 
     for name, lp in layers.items():
         if name not in anchor_grams:
@@ -430,10 +511,17 @@ def verify_wishart_skill_patch(
         a_rec = _dequantize_int8_rowwise(base64.b64decode(lp["a_int8_b64"]), lp["a_scales"], lp["a_shape"])
         b_rec = _dequantize_int8_rowwise(base64.b64decode(lp["b_int8_b64"]), lp["b_scales"], lp["b_shape"])
         dw = float(lp["scaling"]) * torch.matmul(b_rec, a_rec)
+        dw_fro = float(torch.linalg.matrix_norm(dw.double(), ord="fro").item())
+        if dw_fro > max_dw_fro:
+            max_dw_fro = dw_fro
         leak = compute_anchor_leakage_ratio(dw, anchor_grams[name])
         verified_leaks[name] = round(leak, 6)
         if leak > bound:
             violations.append(f"{name}:leak={leak:.4f}>{bound:.4f}")
+
+    all_zero_patch = (len(verified_leaks) > 0) and (max_dw_fro <= 1e-15)
+    if reject_zero_patch and all_zero_patch:
+        violations.append("all_zero_patch")
 
     max_obs = max(verified_leaks.values()) if verified_leaks else 0.0
     mean_obs = float(sum(verified_leaks.values()) / max(1, len(verified_leaks))) if verified_leaks else 0.0
@@ -444,6 +532,9 @@ def verify_wishart_skill_patch(
         "patch_kib": round(len(patch_bytes) / 1024.0, 2),
         "n_layers": len(verified_leaks),
         "payload_sha256": recomputed_sha,
+        "hmac_verified": hmac_verified,
+        "all_zero_patch": all_zero_patch,
+        "max_dw_fro": round(max_dw_fro, 6),
         "bound": bound,
         "max_verified_leakage": round(max_obs, 6),
         "mean_verified_leakage": round(mean_obs, 6),

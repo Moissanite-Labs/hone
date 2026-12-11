@@ -1,16 +1,18 @@
 """Standalone C11 SRAM-Resident CPU Benchmark for Hone (H6).
 
-Verifies exact bit-parity (<1e-5 vs Python reference) and measures real wall-clock
-throughput (matvec/sec, implied decode tok/s, effective DRAM bandwidth reduction,
-and peak RSS) across:
-  1. FP32 (32.00 bpw, 4.00 B/w)
-  2. BF16 (16.00 bpw, 2.00 B/w)
-  3. Hone Q4 Spherical (4.00 bpw, 0.50 B/w)
-  4. Hone Q2 Spherical LUT (2.00 bpw, 0.25 B/w, L1d SRAM LUT)
-  5. Hone Ternary 5-Pack LUT (1.60 bpw, 0.20 B/w, L1d SRAM LUT, zero inner-loop multiplies)
+Verifies float parity within 1e-5 vs Python/PyTorch reference (across ternary, Q2, Q4, FP32, and
+BF16 kernels) and measures wall-clock loop throughput (decode tok/s, effective DRAM bandwidth
+reduction, and peak RSS) across:
+  1. C11 FP32 scalar loop (32.00 bpw, 4.00 B/w)
+  2. NumPy BLAS FP32 sgemv (32.00 bpw, 4.00 B/w)
+  3. C11 BF16 loop (16.00 bpw, 2.00 B/w)
+  4. NumPy symmetric per-row INT8 reference (8.00 bpw raw + FP32 row scale)
+  5. Hone Q2 Spherical LUT (2.00 bpw, 0.25 B/w, L1d SRAM LUT)
+  6. Hone Ternary 5-Pack LUT (1.60 bpw, 0.20 B/w, L1d SRAM LUT, zero inner-loop multiplies)
 
-Runs BOTH single-matrix hot-cache checks AND realistic multi-layer full-model banks
-(where FP32/BF16 exceed L3 cache while Hone 1.60-bpw stays SRAM-resident).
+Note: `run_bank_benchmark` is a loop-throughput microbenchmark using independent random weight
+buffers per mode (not an iso-accuracy comparison). `benchmark_exported_model_weights` reports both
+the quantised layer subset and the whole-model mixed-precision footprint.
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ def _peak_rss_mib() -> float:
 
 
 def verify_c11_bit_parity(kernel: HoneSRAMKernel, M: int = 128, K: int = 133, seed: int = 7) -> Dict[str, float]:
-    """Verify exact numerical parity between C11 kernels and Python/PyTorch reference (non-aligned K included)."""
+    """Verify float parity (<1e-5) between C11 kernels and Python/PyTorch reference (non-aligned K included)."""
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     x_np = rng.standard_normal(K).astype(np.float32)
@@ -87,6 +89,15 @@ def verify_c11_bit_parity(kernel: HoneSRAMKernel, M: int = 128, K: int = 133, se
     y_ref_fp = exp_t["w_fp32"] @ x_np
     y_c_fp = kernel.fp32_matvec(exp_t["w_fp32"], x_np)
     errors["fp32_max_abs_err"] = float(np.max(np.abs(y_c_fp - y_ref_fp)))
+
+    # 5. BF16 float parity (round-to-nearest-even FP32 -> BF16 -> FP32 dot product)
+    wf = np.ascontiguousarray(exp_t["w_fp32"], dtype=np.float32)
+    w_u32 = wf.view(np.uint32)
+    w_bf16_u16 = ((w_u32 + 0x7FFF + ((w_u32 >> 16) & 1)) >> 16).astype(np.uint16)
+    w_bf16_f32 = (w_bf16_u16.astype(np.uint32) << 16).view(np.float32)
+    y_ref_bf16 = w_bf16_f32 @ x_np
+    y_c_bf16 = kernel.bf16_matvec(wf, x_np)
+    errors["bf16_max_abs_err"] = float(np.max(np.abs(y_c_bf16 - y_ref_bf16)))
 
     return errors
 
@@ -138,6 +149,19 @@ def run_bank_benchmark(
         n_mats, M, K, passes,
     )
     dt_fp32 = time.perf_counter() - t0
+
+    # --- NumPy BLAS FP32 sgemv Bank (reuses w_fp32 before freeing) ---
+    chk_blas = 0.0
+    for _ in range(2):
+        for i in range(n_mats):
+            chk_blas += float((w_fp32[i] @ x)[0])
+    chk_blas = 0.0
+    t0 = time.perf_counter()
+    for _ in range(passes):
+        for i in range(n_mats):
+            out_b = w_fp32[i] @ x
+            chk_blas += float(out_b[0])
+    dt_blas = time.perf_counter() - t0
     del w_fp32
 
     # --- BF16 Bank ---
@@ -159,10 +183,26 @@ def run_bank_benchmark(
     dt_bf16 = time.perf_counter() - t0
     del w_bf16
 
+    # --- Symmetric Per-Row INT8 Reference Bank (NumPy dequant + BLAS) ---
+    w_int8 = np.ascontiguousarray(rng.integers(-127, 128, size=(n_mats, M, K), dtype=np.int8))
+    scales = np.ascontiguousarray(rng.uniform(0.05, 0.25, size=(n_mats, M)).astype(np.float32))
+    int8_bytes = int(w_int8.nbytes + scales.nbytes)
+    chk_int8 = 0.0
+    for _ in range(2):
+        for i in range(n_mats):
+            chk_int8 += float(((w_int8[i].astype(np.float32) @ x) * scales[i])[0])
+    chk_int8 = 0.0
+    t0 = time.perf_counter()
+    for _ in range(passes):
+        for i in range(n_mats):
+            out_i8 = (w_int8[i].astype(np.float32) @ x) * scales[i]
+            chk_int8 += float(out_i8[0])
+    dt_int8 = time.perf_counter() - t0
+    del w_int8
+
     # --- Ternary 5-Pack (1.60 bpw) SRAM LUT Bank ---
     G_t = (K + 4) // 5
     packed_t = np.ascontiguousarray(rng.integers(0, 243, size=(n_mats, M, G_t), dtype=np.uint8))
-    scales = np.ascontiguousarray(rng.uniform(0.05, 0.25, size=(n_mats, M)).astype(np.float32))
     t_bytes = int(packed_t.nbytes + scales.nbytes)
     _ = kernel.lib.hone_bench_bank_ternary5(
         packed_t.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
@@ -207,6 +247,8 @@ def run_bank_benchmark(
     dt_q2 = time.perf_counter() - t0
     del packed_q2
 
+    fastest_fp_bf16_dt = min(dt_fp32, dt_bf16, dt_blas)
+
     def _entry(name: str, dt: float, nbytes: int, chk: float, bpw: float) -> Dict[str, Any]:
         tok_s = float(passes) / max(dt, 1e-9)
         eff_gflops = (2.0 * float(total_weights) * float(passes)) / (max(dt, 1e-9) * 1e9)
@@ -222,13 +264,21 @@ def run_bank_benchmark(
             "decode_tok_per_s": round(tok_s, 2),
             "speedup_vs_fp32": round(dt_fp32 / max(dt, 1e-9), 3),
             "speedup_vs_bf16": round(dt_bf16 / max(dt, 1e-9), 3),
+            "speedup_vs_blas_fp32": round(dt_blas / max(dt, 1e-9), 3),
+            "speedup_vs_fastest_fp_bf16": round(fastest_fp_bf16_dt / max(dt, 1e-9), 3),
             "effective_gflops": round(eff_gflops, 2),
             "actual_mem_bw_gbs": round(bw_gbs, 2),
             "checksum": float(chk),
         }
 
-    results["modes"]["fp32"] = _entry("FP32", dt_fp32, fp32_bytes, chk_fp32, 32.0)
-    results["modes"]["bf16"] = _entry("BF16", dt_bf16, bf16_bytes, chk_bf16, 16.0)
+    results["benchmark_note"] = (
+        "Loop-throughput microbenchmark using independent random weight buffers per mode "
+        "(not an iso-accuracy comparison)."
+    )
+    results["modes"]["fp32"] = _entry("C11-FP32", dt_fp32, fp32_bytes, chk_fp32, 32.0)
+    results["modes"]["blas_fp32"] = _entry("NumPy-BLAS-FP32", dt_blas, fp32_bytes, chk_blas, 32.0)
+    results["modes"]["bf16"] = _entry("C11-BF16", dt_bf16, bf16_bytes, chk_bf16, 16.0)
+    results["modes"]["int8_ref"] = _entry("NumPy-INT8-Ref", dt_int8, int8_bytes, chk_int8, 8.0)
     results["modes"]["q2_lut"] = _entry("Hone-Q2-LUT", dt_q2, q2_bytes, chk_q2, 2.0)
     results["modes"]["ternary_5pack_lut"] = _entry("Hone-Ternary5-LUT", dt_t, t_bytes, chk_t, 1.6)
     results["peak_rss_mib"] = round(_peak_rss_mib(), 2)
@@ -316,14 +366,43 @@ def benchmark_exported_model_weights(model: torch.nn.Module, passes: int = 30, s
             )
             t_quant += time.perf_counter() - t0
 
+    # Compute deduplicated whole-model parameter footprint alongside the quantised layer subset
+    seen_ptrs = set()
+    total_model_params = 0
+    for p in model.parameters():
+        ptr = p.data_ptr()
+        if ptr not in seen_ptrs:
+            seen_ptrs.add(ptr)
+            total_model_params += int(p.numel())
+    non_quant_params = max(0, total_model_params - total_weights)
+    whole_fp32_bytes = total_model_params * 4
+    whole_mixed_fp32_rest_bytes = non_quant_params * 4 + total_quant_bytes
+    whole_mixed_bf16_rest_bytes = non_quant_params * 2 + total_quant_bytes
+
     return {
         "n_quant_layers": len(layers),
         "total_quant_weights": total_weights,
+        "total_model_params": total_model_params,
+        "quant_param_fraction": round(float(total_weights) / float(max(1, total_model_params)), 4),
         "fp32_mib": round(total_fp32_bytes / (1024.0 * 1024.0), 3),
         "quant_mib": round(total_quant_bytes / (1024.0 * 1024.0), 3),
         "eff_bpw": round(total_quant_bytes * 8.0 / max(1, total_weights), 4),
         "dram_reduction_vs_fp32": round(total_fp32_bytes / max(1, total_quant_bytes), 2),
+        "whole_model_fp32_mib": round(whole_fp32_bytes / (1024.0 * 1024.0), 3),
+        "whole_model_mixed_mib": round(whole_mixed_fp32_rest_bytes / (1024.0 * 1024.0), 3),
+        "whole_model_mixed_bf16_rest_mib": round(whole_mixed_bf16_rest_bytes / (1024.0 * 1024.0), 3),
+        "whole_model_compression_vs_fp32": round(
+            whole_fp32_bytes / max(1, whole_mixed_fp32_rest_bytes), 2
+        ),
+        "whole_model_compression_vs_fp32_bf16_rest": round(
+            whole_fp32_bytes / max(1, whole_mixed_bf16_rest_bytes), 2
+        ),
         "max_abs_parity_err": max_parity_err,
+        "kernel_vs_fp32_ref_max_abs_err": max_parity_err,
+        "parity_note": (
+            "Float parity between C11 LUT matvec and FP32 matvec on identical exported quantised "
+            "weights (not ternary-vs-BF16 model divergence)."
+        ),
         "fp32_step_tok_s": round(passes / max(t_fp32, 1e-9), 2),
         "quant_step_tok_s": round(passes / max(t_quant, 1e-9), 2),
         "speedup_vs_fp32": round(t_fp32 / max(t_quant, 1e-9), 3),

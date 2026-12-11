@@ -100,6 +100,7 @@ class HoneConfig:
     # H12: Delta-sparse residual propagation (|Delta x_i| > eps * rms(x))
     delta_sparse_mode: bool = False
     delta_sparse_eps: float = 0.05
+    delta_sparse_random_null: bool = False
     # H13: Alternating proximal constraint projection Pi_C(T_theta(x_k))
     use_proximal_projection: bool = False
     proximal_constraint: str = "typed_sphere"  # "sphere_radius", "conservation_zero_sum", "typed_sphere"
