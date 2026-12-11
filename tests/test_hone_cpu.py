@@ -51,6 +51,7 @@ from hone import (
     GaugeSphereLinear,
     HoneCpuSramRuntime,
     HoneModel,
+    load_hone_sram_into_model,
     HoneSRAMKernel,
     KeyBiasGauge,
     MatchedDenseFFNNull,
@@ -667,7 +668,14 @@ def test_sram_export_c11_parity_and_hotswap() -> None:
         restore_err = float(np.max(np.abs(logits_restored - logits_base)))
         _check(restore_err == 0.0, f"clear_wishart_patch failed exact restore: {restore_err}")
 
-        # 1-byte tamper MUST raise ValueError (or zlib.error)
+        # Verify round-trip reload of .hsram binary back into PyTorch HoneModel (<1e-4 parity)
+        reloaded_model, _ = load_hone_sram_into_model(stage, device="cpu")
+        with torch.no_grad():
+            r_logits, _ = reloaded_model(sample_ids, early_exit_eval=False)
+        reload_err = float(np.max(np.abs(r_logits[0].numpy() - ref["ref_logits_int8emb"])))
+        _check(reload_err < 1e-4, f"Reloaded .hsram PyTorch parity error too high: {reload_err}")
+
+        # 1-byte corrupt-zlib tamper AND valid-recompressed payload SHA-256 tamper MUST be rejected
         bad = bytearray(patch_bytes)
         bad[-1] ^= 0xFF
         tamper_rejected = False
@@ -675,7 +683,21 @@ def test_sram_export_c11_parity_and_hotswap() -> None:
             rt.hot_swap_wishart_patch(bytes(bad))
         except Exception:
             tamper_rejected = True
-        _check(tamper_rejected, "Tampered Wishart patch was not rejected by HoneCpuSramRuntime")
+        _check(tamper_rejected, "Corrupt-zlib tampered Wishart patch was not rejected by HoneCpuSramRuntime")
+
+        import json as _json
+        import zlib as _zlib
+
+        env_bad = _json.loads(_zlib.decompress(patch_bytes).decode("utf-8"))
+        k0 = next(iter(env_bad["layers"].keys()))
+        env_bad["layers"][k0]["scaling"] = float(env_bad["layers"][k0]["scaling"]) + 0.125
+        recomp_bad = _zlib.compress(_json.dumps(env_bad, sort_keys=True, separators=(",", ":")).encode("utf-8"), level=6)
+        sha_tamper_rejected = False
+        try:
+            rt.hot_swap_wishart_patch(recomp_bad)
+        except ValueError:
+            sha_tamper_rejected = True
+        _check(sha_tamper_rejected, "Payload-SHA256 tampered Wishart patch was not rejected by HoneCpuSramRuntime")
 
 
 def main() -> None:

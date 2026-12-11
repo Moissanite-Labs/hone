@@ -6,7 +6,7 @@ Verifies on the actual trained ~131M packed binary (`hone_scale2_167bpw.hsram`):
   2. Exact layer-by-layer C11 matvec parity (<1e-4) & end-to-end 4-token decode parity vs GPU ref
   3. Real single-token autoregressive decode throughput (tok/s, ms/tok) with & without early exit
   4. Real multi-layer Scale-2 bank DRAM bandwidth & latency comparison (1.60-bpw SRAM vs BF16 & FP32)
-  5. Live <100ms hot-swap of <=512 KiB signed Wishart micro-plasticity patch + tamper rejection
+  5. Live <100ms hot-swap of <=512 KiB content-hashed Wishart micro-plasticity patch + tamper rejection
 """
 
 from __future__ import annotations
@@ -65,6 +65,20 @@ def _detect_cpu_info() -> Dict[str, Any]:
     except OSError:
         pass
     return {"cpu_model": model_name, "l3_cache_reported": l3_cache, "n_cpus": os.cpu_count() or 1}
+
+
+def _unpack_ternary5_to_fp32(packed: np.ndarray, row_scale: np.ndarray, M: int, K: int) -> np.ndarray:
+    """Exact dequantization of packed base-3 ternary5 weights to FP32 so FP32/BF16 compute identical GEMVs."""
+    n_groups = (K + 4) // 5
+    p = packed.reshape(M, n_groups).astype(np.int32)
+    out = np.empty((M, n_groups * 5), dtype=np.float32)
+    rem = p
+    for j in range(5):
+        code = (rem % 3) - 1
+        out[:, j::5] = code.astype(np.float32)
+        rem = rem // 3
+    w = out[:, :K] * row_scale.reshape(M, 1).astype(np.float32)
+    return np.ascontiguousarray(w, dtype=np.float32)
 
 
 def _benchmark_scale2_bank_dram_cut(
@@ -133,8 +147,8 @@ def _benchmark_scale2_bank_dram_cut(
             chk_t5 += float(ys[M][0])
     t5_s = time.perf_counter() - t0
 
-    # 2. Measure FP32 C11 baseline on identical layer shapes (freed immediately afterward for K-06!)
-    fp32_mats = [np.ascontiguousarray(rng.standard_normal((M, K)).astype(np.float32) * 0.02) for _, M, K, _, _ in layer_specs]
+    # 2. Measure FP32 C11 baseline on the EXACT SAME dequantized trained weights (freed immediately for K-06!)
+    fp32_mats = [_unpack_ternary5_to_fp32(packed, scale, M, K) for _, M, K, packed, scale in layer_specs]
     fp32_bytes = sum(int(m.nbytes) for m in fp32_mats)
     # Warmup
     for (_, M, K, _, _), mat in zip(layer_specs, fp32_mats):
@@ -159,8 +173,11 @@ def _benchmark_scale2_bank_dram_cut(
     del fp32_mats
     gc.collect()
 
-    # 3. Measure BF16 C11 baseline on identical layer shapes (freed immediately afterward!)
-    bf16_mats = [np.ascontiguousarray(rng.integers(0x3C00, 0x3F80, size=(M, K), dtype=np.uint16)) for _, M, K, _, _ in layer_specs]
+    # 3. Measure BF16 C11 baseline on the EXACT SAME dequantized trained weights (zero overlap with FP32!)
+    bf16_mats = [
+        np.ascontiguousarray((_unpack_ternary5_to_fp32(packed, scale, M, K).view(np.uint32) >> 16).astype(np.uint16))
+        for _, M, K, packed, scale in layer_specs
+    ]
     bf16_bytes = sum(int(m.nbytes) for m in bf16_mats)
     for (_, M, K, _, _), mat in zip(layer_specs, bf16_mats):
         lib.hone_bf16_matvec(
@@ -305,14 +322,25 @@ def main() -> None:
         lg_clr, _ = rt.decode_token(int(sample_ids[0]), st_clr, early_exit=False, compute_logits=True)
         restore_max_err = float(np.max(np.abs(lg_clr - c11_logits[0])))
 
-        # Verify 1-byte tamper rejection
+        # Verify BOTH corrupt-envelope rejection (zlib) AND valid-recompressed payload SHA-256 rejection
+        import zlib
         tampered = bytearray(pbytes)
         tampered[-1] ^= 0xFF
-        tamper_rejected = False
+        tamper_corrupt_rejected = False
         try:
             rt.hot_swap_wishart_patch(bytes(tampered))
         except Exception:
-            tamper_rejected = True
+            tamper_corrupt_rejected = True
+
+        env_mut = json.loads(zlib.decompress(pbytes).decode("utf-8"))
+        first_layer = next(iter(env_mut["layers"].keys()))
+        env_mut["layers"][first_layer]["scaling"] = float(env_mut["layers"][first_layer]["scaling"]) + 0.125
+        recompressed_tamper = zlib.compress(json.dumps(env_mut, separators=(",", ":")).encode("utf-8"))
+        tamper_sha_rejected = False
+        try:
+            rt.hot_swap_wishart_patch(recompressed_tamper)
+        except ValueError as exc:
+            tamper_sha_rejected = ("SHA-256" in str(exc))
 
         patch_res = {
             "available": True,
@@ -330,7 +358,9 @@ def main() -> None:
             "observed_mean_leakage": hs_info.get("observed_mean_leakage"),
             "live_logit_max_delta": round(post_logit_max_delta, 6),
             "clear_restore_max_err": float(f"{restore_max_err:.3e}"),
-            "tamper_rejected": tamper_rejected,
+            "tamper_corrupt_envelope_rejected": tamper_corrupt_rejected,
+            "tamper_payload_sha256_rejected": tamper_sha_rejected,
+            "tamper_rejected": bool(tamper_corrupt_rejected and tamper_sha_rejected),
         }
 
     # 4. Real multi-layer Scale-2 bank DRAM traffic & speedup benchmark (K-06 <300 MiB safe!)

@@ -12,7 +12,7 @@ Provides `HoneCpuSramRuntime` (100% PyTorch-free: pure NumPy + C11 `libhone_sram
 for:
   - Real end-to-end single-token autoregressive decode through all layers/steps
   - Exact numerical parity check vs exported FP32/BF16 GPU reference tensors
-  - Live cryptographic verification & <100ms hot-swap of <=512 KiB Wishart skill patches
+  - Live SHA-256 integrity verification & <100ms hot-swap of <=512 KiB Wishart skill patches
 """
 
 from __future__ import annotations
@@ -812,3 +812,98 @@ class HoneCpuSramRuntime:
             logits = ((emb_q_all.astype(np.float32) @ h_out) * emb_sc_all).astype(np.float32)
 
         return logits, {"steps_used": float(steps_used)}
+
+
+def load_hone_sram_into_model(
+    stage_dir: str | Path,
+    device: str | Any = "cpu",
+) -> Tuple[Any, Dict[str, Any]]:
+    """Reconstruct an exact PyTorch HoneModel from a packed `.hsram` + `manifest.json` package.
+
+    Unpacks every 1.60-bpw ternary5 projection (and H1 memory value bank) back into exact
+    dequantized FP32 weights (`quant_mode="none"`, `gauge_mode="euclidean"`) so forward passes
+    reproduce the deployed 1.67-bpw binary weights without re-quantization drift, enabling
+    downstream GPU evaluation or H7+H14b Wishart micro-plasticity directly on top of the
+    deployed binary checkpoint.
+    """
+    import torch
+    from .config import HoneConfig
+    from .model import HoneModel
+    from .quant_sram import GaugeQuantLinear
+
+    sdir = Path(stage_dir)
+    manifest = json.loads((sdir / "manifest.json").read_text(encoding="utf-8"))
+    bin_path = sdir / manifest["binary_file"]
+    raw = bin_path.read_bytes()
+    actual_sha = hashlib.sha256(raw).hexdigest()
+    if actual_sha != manifest["binary_sha256"]:
+        raise ValueError(f"SRAM binary SHA-256 mismatch: {actual_sha} != {manifest['binary_sha256']}")
+
+    buf = memoryview(raw)
+    entries = manifest["entries"]
+    views: Dict[str, np.ndarray] = {}
+    for name, rec in entries.items():
+        dt = np.dtype(rec["dtype"])
+        arr = np.frombuffer(buf, dtype=dt, count=int(np.prod(rec["shape"])), offset=int(rec["offset"]))
+        views[name] = arr.reshape(tuple(rec["shape"]))
+
+    cfg = HoneConfig(**manifest["config"])
+    model = HoneModel(cfg)
+
+    with torch.no_grad():
+        # 1. Unpack all GaugeQuantLinear matrices directly into frozen dequantized weights
+        for name, mod in model.named_modules():
+            if not isinstance(mod, GaugeQuantLinear):
+                continue
+            pkey = f"{name}.packed"
+            skey = f"{name}.row_scale"
+            if pkey not in views or skey not in views:
+                raise KeyError(f"Missing ternary5 entry for layer '{name}' in manifest")
+            M = int(entries[pkey]["M"])
+            K = int(entries[pkey]["K"])
+            w_deq = _unpack_ternary5_rows(views[pkey], views[skey], np.arange(M, dtype=np.int64), K)
+            mod.quant_mode = "none"
+            mod.gauge_mode = "euclidean"
+            mod.spectral_bound = 0.0
+            mod.weight.data.copy_(torch.from_numpy(w_deq))
+
+        # 2. Unpack H1 DecoupledAssociativeMemory values
+        if model.core.memory is not None and "core.memory.values.packed" in views:
+            M_s = int(entries["core.memory.values.packed"]["M"])
+            d_v = int(entries["core.memory.values.packed"]["K"])
+            v_deq = _unpack_ternary5_rows(
+                views["core.memory.values.packed"],
+                views["core.memory.values.row_scale"],
+                np.arange(M_s, dtype=np.int64),
+                d_v,
+            )
+            model.core.memory.quantize_values = False
+            model.core.memory.values.weight.data.copy_(torch.from_numpy(v_deq))
+
+        # 3. Unpack INT8 token embeddings (lm_head is weight-tied)
+        emb_deq = views["tok_emb.int8"].astype(np.float32) * views["tok_emb.scale"][:, None]
+        model.tok_emb.weight.data.copy_(torch.from_numpy(emb_deq))
+
+        # 4. Restore all auxiliary continuous parameters & buffers
+        def _resolve_attr(root: Any, dotted: str) -> Tuple[Any, str]:
+            parts = dotted.split(".")
+            obj = root
+            for p in parts[:-1]:
+                obj = obj[int(p)] if p.isdigit() else getattr(obj, p)
+            return obj, parts[-1]
+
+        for name, rec in entries.items():
+            if rec.get("kind") != "aux_fp32":
+                continue
+            mapped = name
+            if ".attn.k_bias" in name:
+                mapped = name.replace(".attn.k_bias", ".attn.key_bias_gauge.k_bias")
+            parent, attr = _resolve_attr(model, mapped)
+            target = getattr(parent, attr)
+            arr_t = torch.from_numpy(np.array(views[name], copy=True))
+            if target.ndim == 0 and arr_t.ndim == 1 and arr_t.numel() == 1:
+                arr_t = arr_t.squeeze(0)
+            target.data.copy_(arr_t.to(dtype=target.dtype))
+
+    model = model.to(device).eval()
+    return model, manifest

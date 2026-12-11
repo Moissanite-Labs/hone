@@ -9,7 +9,7 @@ Executes Phase 2 controlled experiments on NVIDIA H200 (or Scale-0 CPU smoke tes
     disjoint held-out validation on BOTH domains, followed by:
       - Compact 1.67 bpw SRAM binary export (`hone_scale2_167bpw.hsram` + `manifest.json` + `parity_ref.npz`)
       - H7+H14b LM Wishart-Orthogonal Micro-Plasticity (WikiText-103 anchor vs disjoint STEM FineWeb-Edu Skill-B)
-        exporting signed <=512 KiB `hone_scale2_skillb.wpatch` for Phase 3 local CPU SRAM hot-swap.
+        exporting content-hashed <=512 KiB `hone_scale2_skillb.wpatch` for Phase 3 local CPU SRAM hot-swap.
 
   --mode algo:
     1. Hone-0-Scale2-Braided-Ternary    (~122.5M at vocab=256)
@@ -31,6 +31,7 @@ import json
 import math
 import sys
 import time
+import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -50,7 +51,7 @@ from benchmarks.datasets import (
     make_synthetic_lm_streams,
 )
 from hone.config import HoneConfig, make_scale0_cpu_config, make_scale2_gpu_config
-from hone.export_sram import export_hone_sram_package
+from hone.export_sram import export_hone_sram_package, load_hone_sram_into_model
 from hone.memory import QuadraticKVAttentionControl, WoodburyContextCompiler
 from hone.model import BaselineTransformer, HoneModel, compute_model_profile
 from hone.objective import compute_hone_loss
@@ -297,6 +298,9 @@ def run_h7_lm_micro_plasticity(
     device: torch.device,
     use_amp: bool,
     stage_dir: Optional[Path] = None,
+    a_rel: Optional[float] = None,
+    use_cosine_lr: bool = False,
+    patch_filename: str = "hone_scale2_skillb.wpatch",
 ) -> Dict[str, Any]:
     """H7+H14b Wishart-Orthogonal micro-plasticity on trained Scale-2 Hone-0 LM checkpoint.
 
@@ -304,6 +308,7 @@ def run_h7_lm_micro_plasticity(
     and evaluates against unconstrained LoRA (`random_lora`), norm-matched untrained `random_lora_null`,
     and unregularized `a0_collapse` controls.
     """
+    a_rel_val = float(cfg.wishart_a_rel if a_rel is None else a_rel)
     pre_anchor = eval_lm_stream(anchor_model, anchor_val_batches, cfg, use_amp=use_amp)
     pre_skillb = eval_lm_stream(anchor_model, skillb_val_batches, cfg, use_amp=use_amp)
 
@@ -314,6 +319,11 @@ def run_h7_lm_micro_plasticity(
 
     out: Dict[str, Any] = {
         "domain": "lm_wt103_anchor_vs_stem_fwedu_skillb",
+        "a_rel": a_rel_val,
+        "adapt_steps": int(adapt_steps),
+        "batch_size": int(batch_size),
+        "lr": float(lr),
+        "use_cosine_lr": bool(use_cosine_lr),
         "pre_anchor_val_ppl": pre_anchor["val_ppl"],
         "pre_anchor_val_ce": pre_anchor["val_ce"],
         "pre_skillb_val_ppl": pre_skillb["val_ppl"],
@@ -333,7 +343,7 @@ def run_h7_lm_micro_plasticity(
             mode=attach_mode,  # type: ignore[arg-type]
             rank=cfg.plasticity_rank,
             alpha=float(cfg.plasticity_rank * 2),
-            a_rel=cfg.wishart_a_rel,
+            a_rel=a_rel_val,
         )
         if mode == "random_lora_null":
             # Norm-matched untrained random-direction LoRA null control
@@ -351,7 +361,12 @@ def run_h7_lm_micro_plasticity(
             rng_tr = np.random.default_rng(cfg.seed + 7000)
 
             m_copy.train()
-            for _ in range(adapt_steps):
+            warmup_st = max(1, adapt_steps // 10)
+            for st_idx in range(adapt_steps):
+                if use_cosine_lr:
+                    cur_lr = _cosine_lr(st_idx, adapt_steps, warmup_st, lr, lr * 0.1)
+                    for pg in opt.param_groups:
+                        pg["lr"] = cur_lr
                 x, y = skillb_train_ds.sample_batch(batch_size, rng_tr, device=device)
                 opt.zero_grad(set_to_none=True)
                 with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_amp):
@@ -373,7 +388,7 @@ def run_h7_lm_micro_plasticity(
             m_copy,
             grams,
             skill_name=f"scale2_lm_stem_{mode}",
-            a_rel=cfg.wishart_a_rel,
+            a_rel=a_rel_val,
             max_anchor_leakage_bound=0.15,
             metrics={
                 "anchor_pre_acc": pre_anchor["val_ppl"],
@@ -387,10 +402,17 @@ def run_h7_lm_micro_plasticity(
         tampered[-1] ^= 0xFF
         tamper_ok, _ = verify_wishart_skill_patch(bytes(tampered), grams, max_anchor_leakage=0.15)
 
+        # Valid recompressed JSON with modified payload (exercises SHA-256 check directly)
+        env_tamper = json.loads(zlib.decompress(patch_bytes).decode("utf-8"))
+        first_lk = next(iter(env_tamper["layers"].keys()))
+        env_tamper["layers"][first_lk]["scaling"] = float(env_tamper["layers"][first_lk]["scaling"]) + 0.125
+        recomp_tamper = zlib.compress(json.dumps(env_tamper, sort_keys=True, separators=(",", ":")).encode("utf-8"), level=6)
+        payload_tamper_ok, _ = verify_wishart_skill_patch(recomp_tamper, grams, max_anchor_leakage=0.15)
+
         saved_patch_name = ""
         if mode == "wishart_orth" and stage_dir is not None:
             stage_dir.mkdir(parents=True, exist_ok=True)
-            p_path = stage_dir / "hone_scale2_skillb.wpatch"
+            p_path = stage_dir / patch_filename
             p_path.write_bytes(patch_bytes)
             saved_patch_name = p_path.name
 
@@ -408,7 +430,9 @@ def run_h7_lm_micro_plasticity(
             "h14_patch_verified": ok_ver,
             "h14_patch_max_leakage": ver_info.get("max_verified_leakage", -1.0),
             "h14_patch_mean_leakage": ver_info.get("mean_verified_leakage", -1.0),
-            "h14_tamper_rejected": not tamper_ok,
+            "h14_tamper_rejected": (not tamper_ok) and (not payload_tamper_ok),
+            "h14_tamper_corrupt_zlib_rejected": not tamper_ok,
+            "h14_tamper_payload_sha256_rejected": not payload_tamper_ok,
             "h14_patch_sha256": receipt.payload_sha256,
             "saved_patch_file": saved_patch_name,
         }
@@ -777,7 +801,7 @@ def run_h8_woodbury_scaling_probe(d_k: int = 128) -> Dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Scale-2 (~131M) Braided Hone-0 Training & Export Harness")
-    parser.add_argument("--mode", choices=("lm", "algo", "both"), default="lm")
+    parser.add_argument("--mode", choices=("lm", "algo", "both", "h7_lm_from_hsram"), default="lm")
     parser.add_argument("--scale", choices=("scale0", "scale2"), default="scale2")
     parser.add_argument("--lm-steps", type=int, default=3600)
     parser.add_argument("--algo-steps", type=int, default=1600)
@@ -788,6 +812,10 @@ def main() -> None:
     parser.add_argument("--algo-lr", type=float, default=3e-4)
     parser.add_argument("--h7-steps", type=int, default=220)
     parser.add_argument("--h7-lr", type=float, default=1.5e-3)
+    parser.add_argument("--h7-batch-size", type=int, default=0)
+    parser.add_argument("--h7-a-rel", type=float, default=-1.0)
+    parser.add_argument("--h7-cosine-lr", action="store_true")
+    parser.add_argument("--h7-patch-name", type=str, default="hone_scale2_skillb.wpatch")
     parser.add_argument("--val-batches", type=int, default=32)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-arm-seconds", type=float, default=3200.0)
@@ -978,6 +1006,66 @@ def main() -> None:
                 torch.cuda.empty_cache()
 
         results["h8_woodbury_scaling"] = run_h8_woodbury_scaling_probe(d_k=128)
+        _save_json(out_path, results)
+
+    # ---------------- MODE: STANDALONE H7+H14b ON DEPLOYED 1.67-BPW .HSRAM ---------------- #
+    if args.mode == "h7_lm_from_hsram":
+        model, manifest = load_hone_sram_into_model(stage_dir, device=device)
+        cfg = model.cfg
+        # Verify exact round-trip parity against saved parity_ref.npz before adapting
+        parity_file = stage_dir / manifest.get("parity_file", "parity_ref.npz")
+        reload_max_err = -1.0
+        if parity_file.exists():
+            pref = np.load(parity_file)
+            s_ids = torch.from_numpy(pref["sample_ids"]).to(device)
+            with torch.no_grad():
+                r_logits, _ = model(s_ids, early_exit_eval=False)
+            reload_max_err = float(np.max(np.abs(r_logits[0].detach().cpu().float().numpy() - pref["ref_logits_int8emb"])))
+            if reload_max_err > 1e-2:
+                raise RuntimeError(f"Reloaded .hsram parity check failed: max_err={reload_max_err:.4e}")
+        results["reloaded_hsram"] = {
+            "binary_file": manifest["binary_file"],
+            "binary_sha256": manifest["binary_sha256"],
+            "reload_int8emb_max_abs_err": float(f"{reload_max_err:.3e}"),
+        }
+
+        if args.scale == "scale0":
+            tr1, va1 = make_synthetic_lm_streams(vocab_size=cfg.vocab_size, seq_len=cfg.max_seq_len, seed=args.seed)
+            tr2, va2 = make_synthetic_lm_streams(vocab_size=cfg.vocab_size, seq_len=cfg.max_seq_len, seed=args.seed + 17)
+            anchor_cal_ds, val_wt_ds, sb_train_ds, sb_val_ds = tr1, va1, tr2, va2
+            ds_info = {"datasets": ["synthetic_scale0_mix"], "vocab_size": cfg.vocab_size, "seq_len": cfg.max_seq_len}
+        else:
+            bundle = load_scale2_open_text_mixture(vocab_size=cfg.vocab_size, seq_len=cfg.max_seq_len)
+            anchor_cal_ds = bundle["train_mix"].streams[0]
+            val_wt_ds = bundle["val_wt103"]
+            sb_train_ds = bundle["skillb_train"]
+            sb_val_ds = bundle["skillb_val"]
+            ds_info = bundle["info"]
+
+        val_wt_batches = val_wt_ds.iter_eval_batches(args.micro_batch_size, args.val_batches, device=device)
+        sb_val_batches = sb_val_ds.iter_eval_batches(args.micro_batch_size, min(args.val_batches, 16), device=device)
+        results["lm_dataset"] = ds_info
+
+        h7_bs = args.h7_batch_size if args.h7_batch_size > 0 else args.micro_batch_size
+        h7_a_rel = args.h7_a_rel if args.h7_a_rel > 0.0 else None
+        h7_lm = run_h7_lm_micro_plasticity(
+            anchor_model=model,
+            anchor_cal_ds=anchor_cal_ds,
+            anchor_val_batches=val_wt_batches,
+            skillb_train_ds=sb_train_ds,
+            skillb_val_batches=sb_val_batches,
+            cfg=cfg,
+            adapt_steps=args.h7_steps,
+            batch_size=h7_bs,
+            lr=args.h7_lr,
+            device=device,
+            use_amp=use_amp,
+            stage_dir=stage_dir,
+            a_rel=h7_a_rel,
+            use_cosine_lr=args.h7_cosine_lr,
+            patch_filename=args.h7_patch_name,
+        )
+        results["h7_lm_plasticity"] = h7_lm
         _save_json(out_path, results)
 
     wall_s = time.perf_counter() - t_global
