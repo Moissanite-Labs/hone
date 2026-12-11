@@ -219,8 +219,10 @@ def compute_model_profile(
 
     mem_step_flops = model.core.memory.active_flops_per_token() if model.core.memory is not None else 0
     wb_step_flops = model.core.woodbury_ctx.active_flops_per_token() if getattr(model.core, "woodbury_ctx", None) is not None else 0
+    bf_mix_flops = model.core.butterfly_mixer.active_flops_per_token() if getattr(model.core, "butterfly_mixer", None) is not None else 0
+    route_flops = (2 * d * 3) if getattr(model.core, "path_router", None) is not None else 0
     halt_step_flops = 2 * d if cfg.adaptive_depth else 0
-    non_emb_flops = k_eff * (core_step_flops + mem_step_flops + wb_step_flops + halt_step_flops)
+    non_emb_flops = k_eff * (core_step_flops + mem_step_flops + wb_step_flops + bf_mix_flops + route_flops + halt_step_flops)
 
     core_params = sum(p.numel() for p in model.core.blocks.parameters())
     mem_params = sum(p.numel() for p in model.core.memory.parameters()) if model.core.memory is not None else 0
@@ -274,20 +276,46 @@ def analytical_profile_from_config(cfg: HoneConfig, kind: str) -> Dict[str, int]
         S = cfg.memory_subkeys
         dk = cfg.memory_key_dim
         dv = cfg.memory_val_dim
+        mh = max(1, int(cfg.memory_heads))
         mem_p = (
-            d * 2 * dk
-            + (2 * dk if cfg.gauge_mode == "sphere" else 0)
+            d * 2 * mh * dk
+            + (2 * mh * dk if cfg.gauge_mode == "sphere" else 0)
             + 2 * S * dk
             + (S * S) * dv
             + (dv * d + (d if cfg.gauge_mode == "sphere" else 0) if dv != d else 0)
             + 1
             + (0 if cfg.use_sphere_norm else d)
         )
-        mem_f = 2 * (d * 2 * dk + 2 * S * dk + cfg.memory_top_k * dv + (dv * d if dv != d else 0))
-    total_p = emb + cfg.n_core_layers * block_p + step_p + halt_p + mem_p
+        mem_f = 2 * (d * 2 * mh * dk + mh * 2 * S * dk + mh * cfg.memory_top_k * dv + (dv * d if dv != d else 0))
+    wb_p = 0
+    wb_f = 0
+    if cfg.use_woodbury_context:
+        wdk = cfg.woodbury_key_dim
+        wb_p = (
+            4 * d * wdk
+            + ((3 * wdk + d) if cfg.gauge_mode == "sphere" else 0)
+            + 1
+            + (0 if cfg.use_sphere_norm else d)
+        )
+        wb_f = 2 * 4 * d * wdk + 4 * wdk * wdk
+    bf_p = 0
+    bf_f = 0
+    if cfg.use_butterfly_step_mixer:
+        p_pow = 1
+        while p_pow < d:
+            p_pow <<= 1
+        n_stages = int(round(math.log2(p_pow)))
+        bf_p = cfg.butterfly_mixer_stacks * n_stages * (p_pow // 2) + 1
+        bf_f = 4 * cfg.butterfly_mixer_stacks * n_stages * p_pow
+    route_p = 0
+    route_f = 0
+    if cfg.use_hierarchical_routing:
+        route_p = 3 * d + 3 + 3 * cfg.k_max + (0 if cfg.use_sphere_norm else d)
+        route_f = 2 * 3 * d
+    total_p = emb + cfg.n_core_layers * block_p + step_p + halt_p + mem_p + wb_p + bf_p + route_p
     k_eff = float(cfg.k_target) if cfg.adaptive_depth else float(cfg.k_fixed)
     core_f = cfg.n_core_layers * (2 * (d * d + 2 * d * d_kv + d * d + 3 * d * cfg.d_ff) + 4 * cfg.max_seq_len * d)
-    non_emb_f = k_eff * (core_f + mem_f + (2 * d if cfg.adaptive_depth else 0))
+    non_emb_f = k_eff * (core_f + mem_f + wb_f + bf_f + route_f + (2 * d if cfg.adaptive_depth else 0))
     return {
         "total_params": int(total_p),
         "non_emb_flops_per_tok": int(round(non_emb_f)),

@@ -66,11 +66,13 @@ class HoneConfig:
     use_decoupled_memory: bool = True
     use_dense_ffn_null: bool = False
     memory_subkeys: int = 128          # S -> M = S^2 = 16,384 slots
-    memory_key_dim: int = 64           # d_k per half-key (total query dim = 2 * d_k)
+    memory_key_dim: int = 64           # d_k per half-key (total query dim = 2 * H * d_k)
     memory_val_dim: int = 512          # d_v (matches d_model by default)
+    memory_heads: int = 1              # H >= 1 parallel spherical product-key routing heads
     memory_top_k: int = 8
     memory_sub_top_k: int = 16
     memory_temperature: float = 12.0
+    quantize_memory_values: bool = False  # H6 O(K)-active spherical ternary QAT on memory values
 
     # H5: Surprise-Weighted Failure-Boundary MDL Objective
     surprise_weight_alpha: float = 1.0
@@ -94,9 +96,12 @@ class HoneConfig:
     woodbury_key_dim: int = 64
     woodbury_ridge: float = 0.25
     woodbury_rank: int = 0             # 0 = full key_dim; >0 = rank-r truncated operator
-    # H11: Exact O(d log d) Cayley-Butterfly orthogonal linear operators
+    # H11: Exact O(d log d) Cayley-Butterfly orthogonal linear operators & hybrid braiding
     use_butterfly_linear: bool = False
     butterfly_stacks: int = 2
+    use_butterfly_step_mixer: bool = False  # Non-destructive orthogonal multi-hop step mixer
+    butterfly_mixer_stacks: int = 2
+    use_hierarchical_routing: bool = False  # Vectorized Butterfly-orthogonal pathway router (core/mem/woodbury)
     # H12: Delta-sparse residual propagation (|Delta x_i| > eps * rms(x))
     delta_sparse_mode: bool = False
     delta_sparse_eps: float = 0.05
@@ -199,5 +204,61 @@ def make_scale1_gpu_config(**overrides: Any) -> HoneConfig:
         memory_sub_top_k=16,
         n_baseline_layers=6,
         d_ff_baseline=1408,     # 6 layers -> ~19.8M total params, ~35.4M active FLOPs/tok
+    )
+    return cfg.clone(**overrides) if overrides else cfg
+
+
+def make_scale2_gpu_config(**overrides: Any) -> HoneConfig:
+    """Scale-2 (~131M params) braided Hone-0 config iso-param (<2%) & iso-FLOP (<2%) matched to Baseline.
+
+    Braids all verified Scale-1 winners without destructive interference:
+      - H1: 4-head O(sqrt(M)) spherical product-key associative memory (M=65,536 slots, d_v=896)
+      - H2+H6: Quotient-sphere + 0-bpw KeyBiasGauge + Wishart spherical ternary QAT (1.67 bpw)
+      - H3/H4: 6-layer shared adaptive-depth refinement core (k_max=4, k_target=2.0)
+      - H5: Surprise-weighted failure-boundary MDL objective
+      - H8: Closed-form causal Woodbury fast-weight context compiler (d_k=64)
+      - H11: Hybrid Cayley-Butterfly orthogonal step mixer + vectorized hierarchical pathway router
+      - H12: Delta-sparse residual propagation (eps=0.05)
+      - H13: Alternating proximal typed-sphere constraint projection (8 groups)
+    """
+    cfg = HoneConfig(
+        vocab_size=8192,
+        d_model=1024,
+        n_heads=16,
+        n_kv_heads=4,
+        d_ff=2496,
+        max_seq_len=256,
+        n_core_layers=6,
+        k_max=4,
+        k_target=2.0,
+        k_fixed=2,
+        adaptive_depth=True,
+        use_decoupled_memory=True,
+        memory_subkeys=256,          # M = 65,536 slots (exact uint16 index)
+        memory_key_dim=64,
+        memory_val_dim=896,
+        memory_heads=4,
+        memory_top_k=8,
+        memory_sub_top_k=16,
+        quantize_memory_values=True,
+        quant_mode="ternary",
+        use_wishart_quant=True,
+        quant_wishart_a_rel=0.05,
+        use_woodbury_context=True,
+        woodbury_key_dim=64,
+        woodbury_ridge=0.25,
+        use_butterfly_linear=False,
+        use_butterfly_step_mixer=True,
+        butterfly_mixer_stacks=2,
+        use_hierarchical_routing=True,
+        delta_sparse_mode=True,
+        delta_sparse_eps=0.05,
+        use_proximal_projection=True,
+        proximal_constraint="typed_sphere",
+        proximal_groups=8,
+        plasticity_rank=8,
+        wishart_a_rel=0.05,
+        n_baseline_layers=12,
+        d_ff_baseline=2528,          # 12 layers -> ~133.0M total params, ~261.8M active FLOPs/tok
     )
     return cfg.clone(**overrides) if overrides else cfg

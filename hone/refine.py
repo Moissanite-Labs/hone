@@ -329,11 +329,16 @@ class IterativeRefinementCore(nn.Module):
                 n_subkeys=cfg.memory_subkeys,
                 key_dim=cfg.memory_key_dim,
                 val_dim=cfg.memory_val_dim,
+                n_heads=cfg.memory_heads,
                 top_k=cfg.memory_top_k,
                 sub_top_k=cfg.memory_sub_top_k,
                 temperature=cfg.memory_temperature,
                 gauge_mode=cfg.gauge_mode,
                 use_sphere_norm=cfg.use_sphere_norm,
+                quant_mode=cfg.quant_mode,
+                use_wishart_quant=cfg.use_wishart_quant,
+                wishart_a_rel=cfg.quant_wishart_a_rel,
+                quantize_values=cfg.quantize_memory_values,
                 eps=cfg.gauge_eps,
             )
         elif cfg.use_dense_ffn_null:
@@ -343,6 +348,7 @@ class IterativeRefinementCore(nn.Module):
                 n_subkeys=cfg.memory_subkeys,
                 key_dim=cfg.memory_key_dim,
                 val_dim=cfg.memory_val_dim,
+                n_heads=cfg.memory_heads,
                 top_k=cfg.memory_top_k,
                 sub_top_k=cfg.memory_sub_top_k,
                 gauge_mode=cfg.gauge_mode,
@@ -370,10 +376,41 @@ class IterativeRefinementCore(nn.Module):
                 rank=cfg.woodbury_rank,
                 gauge_mode=cfg.gauge_mode,
                 use_sphere_norm=cfg.use_sphere_norm,
+                quant_mode=cfg.quant_mode,
+                use_wishart_quant=cfg.use_wishart_quant,
+                wishart_a_rel=cfg.quant_wishart_a_rel,
                 eps=cfg.gauge_eps,
             )
         else:
             self.woodbury_ctx = None
+
+        # H11: Hybrid Cayley-Butterfly orthogonal step mixer (norm-preserving multi-hop braid)
+        if cfg.use_butterfly_step_mixer:
+            self.butterfly_mixer: Optional[ButterflyOrthogonalLinear] = ButterflyOrthogonalLinear(
+                cfg.d_model,
+                cfg.d_model,
+                n_stacks=cfg.butterfly_mixer_stacks,
+                bias=False,
+                learnable_scale=False,
+                init_scale=1.0,
+                eps=cfg.gauge_eps,
+            )
+            self.butterfly_mix_gate = nn.Parameter(torch.tensor(0.15, dtype=torch.float32))
+        else:
+            self.butterfly_mixer = None
+            self.register_parameter("butterfly_mix_gate", None)
+
+        # H11: Vectorized hierarchical pathway router (balances core / H1 memory / H8 woodbury per token)
+        if cfg.use_hierarchical_routing:
+            self.path_router_norm = make_norm(cfg.d_model, use_sphere_norm=cfg.use_sphere_norm, eps=cfg.gauge_eps)
+            self.path_router = nn.Linear(cfg.d_model, 3, bias=True)
+            nn.init.zeros_(self.path_router.weight)
+            nn.init.zeros_(self.path_router.bias)
+            self.path_step_bias = nn.Parameter(torch.zeros((cfg.k_max, 3), dtype=torch.float32))
+        else:
+            self.path_router_norm = None
+            self.path_router = None
+            self.register_parameter("path_step_bias", None)
 
         # H12: Delta-sparse residual propagation settings
         self.delta_sparse_mode = cfg.delta_sparse_mode
@@ -421,18 +458,47 @@ class IterativeRefinementCore(nn.Module):
         sin: torch.Tensor,
         constraint_fn: Optional[Callable[[torch.Tensor, int], torch.Tensor]] = None,
     ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
-        h = self.step_cond.modulate(x_prev, step_idx)
+        h_in = self.step_cond.modulate(x_prev, step_idx)
+        # H11: Optional norm-preserving orthogonal Butterfly step mixer (Q^T Q = I)
+        if self.butterfly_mixer is not None and self.butterfly_mix_gate is not None:
+            mix_g = torch.sigmoid(self.butterfly_mix_gate).to(h_in.dtype) * 0.25
+            h_in = (1.0 - mix_g) * h_in + mix_g * self.butterfly_mixer(h_in)
+
+        h_core = h_in
         for blk in self.blocks:
-            h = blk(h, cos, sin)
+            h_core = blk(h_core, cos, sin)
+        core_delta = h_core - h_in
+
         step_aux: Dict[str, torch.Tensor] = {}
-        if self.memory is not None:
-            m_delta, mem_aux = self.memory(h)
-            h = h + m_delta
-            step_aux.update(mem_aux)
-        if self.woodbury_ctx is not None:
-            w_delta, wb_aux = self.woodbury_ctx(h)
-            h = h + w_delta
-            step_aux.update(wb_aux)
+        if self.path_router is not None and self.path_router_norm is not None:
+            r_logits = self.path_router(self.path_router_norm(h_core)).float() + self.path_step_bias[step_idx].float()
+            r_weights = F.softmax(r_logits, dim=-1) * 3.0  # Starts at exact [1.0, 1.0, 1.0]
+            w_core = r_weights[..., 0:1].to(h_in.dtype)
+            w_mem = r_weights[..., 1:2].to(h_in.dtype)
+            w_wb = r_weights[..., 2:3].to(h_in.dtype)
+            with torch.no_grad():
+                step_aux["route_core_w"] = (r_weights[..., 0] / 3.0).mean()
+                step_aux["route_mem_w"] = (r_weights[..., 1] / 3.0).mean()
+                step_aux["route_wb_w"] = (r_weights[..., 2] / 3.0).mean()
+            h = h_in + w_core * core_delta
+            if self.memory is not None:
+                m_delta, mem_aux = self.memory(h_core)
+                h = h + w_mem * m_delta
+                step_aux.update(mem_aux)
+            if self.woodbury_ctx is not None:
+                w_delta, wb_aux = self.woodbury_ctx(h_core)
+                h = h + w_wb * w_delta
+                step_aux.update(wb_aux)
+        else:
+            h = h_core
+            if self.memory is not None:
+                m_delta, mem_aux = self.memory(h)
+                h = h + m_delta
+                step_aux.update(mem_aux)
+            if self.woodbury_ctx is not None:
+                w_delta, wb_aux = self.woodbury_ctx(h)
+                h = h + w_delta
+                step_aux.update(wb_aux)
 
         gate = self.step_cond.residual_gate(step_idx).to(x_prev.dtype)
         delta = gate * (h - x_prev)
