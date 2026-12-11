@@ -1,10 +1,20 @@
 {
   "schema_version": "hone-scale1-receipt-v1",
   "date_utc": "2026-12-11",
+  "seed": 42,
+  "scope_note": "Single-seed (seed=42), short-horizon (19.66M-token) pilot of the Scale-1 harness; not full pre-registered Scale-1 (S>=5 seeds, 1B-3B tokens). No hypothesis is promoted from this pilot alone.",
+  "provenance": "Curated summary transcribed from private Hugging Face Jobs stdout logs; raw per-job HONE_RESULT_JSON dumps will be committed directly from future runs.",
+  "preregistration_deviations": [
+    "Single seed (seed=42) and 19.66M WikiText-103 tokens instead of registered S>=5 seeds and 1B-3B tokens.",
+    "Job 1 (git sha cfe34949, authored 2026-12-10 20:12:01 -0600) ran from code committed ~43s before the base pre-registration seal (6de7e6f, 20:12:44 -0600).",
+    "Between Job 1 and Job 2, core.memory.{values,k1,k2} was split into a weight_decay=0.0, lr=3x parameter group (deviation from identical-LR-schedule clause; both Job 1 and Job 2 Suite A tables are preserved below).",
+    "hone/objective.py clamps surprise weights at 0.1 and renormalises per sequence to mean 1.0 instead of leaving section 2 P5 unclamped.",
+    "During the Dec-10 run, GaugeQuantLinear.forward updated act_sq_ema before F.linear, introducing train-mode batch/future-token dependence in Hone-Full-Ternary (fixed afterwards in hone/quant_sram.py and hone/model.py with strict 0.0 train- and eval-mode causality tests)."
+  ],
   "hardware": {
     "cloud_gpu": "NVIDIA H200 (141 GiB HBM3e, Hugging Face Jobs h200 @ $5.00/hr)",
-    "local_cpu_c11": "x86_64 desktop CPU (gcc -O3 -march=native -ffast-math -funroll-loops)",
-    "cloud_cpu_c11": "HF Jobs H200 host Xeon CPU (gcc -O3 -march=native -ffast-math -funroll-loops)"
+    "local_cpu_c11": "x86_64 desktop CPU (gcc -O3 -march=native -shared -fPIC -std=c11 -Wall -Wextra -Werror)",
+    "cloud_cpu_c11": "HF Jobs H200 host Xeon CPU (gcc -O3 -march=native -shared -fPIC -std=c11 -Wall -Wextra -Werror)"
   },
   "cloud_runs": [
     {
@@ -261,6 +271,26 @@
   },
   "suite_b_algorithmic": {
     "protocol": "1600 steps, bs=128, seq_len=64, MOD_P=23, N_ENTITIES=32, 512 static KB facts, 1-hop vs 3/4-hop modular & pointer-chasing chains",
+    "eval_counts": {
+      "total": 2560,
+      "B1_easy": 440,
+      "B1_hard": 440,
+      "B2_1hop": 420,
+      "B2_3hop": 420,
+      "B3_fact": 840
+    },
+    "chance_and_trivial_baselines": {
+      "B1_hard_uniform_chance": 0.0435,
+      "B1_hard_binomial_se": 0.0097,
+      "B2_3hop_query_entity_eval420": 0.183,
+      "B2_3hop_query_entity_20k": 0.198,
+      "B2_3hop_1hop_value_eval420": 0.162,
+      "B2_3hop_1hop_value_20k": 0.198,
+      "B2_3hop_se": 0.015,
+      "B3_fact_scope": "Training-set recall over the same fixed 512 static KB facts seen during training; not out-of-sample generalisation.",
+      "H5_degeneracy_note": "Each Suite B sequence has exactly 1 supervised target token (other positions masked -100), forcing p_bar == p_err and w == 1.0 identically; Hone-Full-BF16 and Null-H5-UniformCE ran identical losses.",
+      "missing_1hop_columns_note": "Dec-10 stdout omitted B1_easy and B2_1hop per-task accuracies; benchmarks/train_ablation.py now logs all five tasks."
+    },
     "arms": [
       {
         "arm": "Baseline-Transformer",
@@ -401,9 +431,16 @@
     "pre_adapt_anchor_ce": 1.54901,
     "pre_adapt_skillb_acc": 0.0495,
     "n_adapted_layers": 14,
+    "notes": [
+      "wishart_orth retained 0.3828 / 0.4772 = 80.22% of pre-adaptation anchor accuracy, meeting the <95% registered H7 kill gate on this single-seed pilot.",
+      "Confound: wishart_orth had mean_trace_ratio=0.5009 vs 1.0 for random_lora at a single shared LR, without a matched-spectrum random-orthogonal control or per-arm LR sweep (both now added in hone/plasticity.py and benchmarks/train_ablation.py).",
+      "a0_collapse is a by-construction full-rank zero-projector control (P_0 == 0 whenever all Gram eigenvalues exceed rank_tol * max_ev); its Dec-10 h14_patch_verified=true was a zero-patch artefact (verify_wishart_skill_patch now flags and rejects all_zero_patch by default).",
+      "Dec-10 skill patches used an unkeyed SHA-256 checksum over layers only (not a cryptographic signature) and the Dec-10 tamper check flipped the final compressed byte, tripping zlib Adler-32 before SHA-256 (hone-skill-patch-v2 now hashes canonical receipt+layers, supports keyed HMAC-SHA256, and tests re-compressed JSON sha256_mismatch)."
+    ],
     "arms": {
       "wishart_orth": {
         "post_anchor_acc": 0.3828,
+        "anchor_retention_ratio": 0.8022,
         "post_anchor_ce": 1.89963,
         "anchor_forgetting_acc_drop": 0.0944,
         "anchor_ce_drift": 0.35062,
@@ -549,6 +586,7 @@
     ]
   },
   "suite_c_c11_sram_cpu": {
+    "microbenchmark_note": "Synthetic bank benchmarks use independent random weight buffers per mode (loop-throughput microbenchmark, not iso-accuracy) and in the Dec-10 run lacked NumPy BLAS FP32 and INT8 reference rows (now added in benchmarks/bench_c11_cpu.py). Parity fields report float parity vs an FP32 reference matvec on identical quantised weights.",
     "h200_host_xeon": {
       "bank_benchmark": {
         "config": {
@@ -629,13 +667,24 @@
         "peak_rss_mib": 2438.98
       },
       "trained_weights_benchmark": {
+        "checkpoint_source": "post_hoc_ternarised_bf16_suite_b_anchor",
+        "post_ternarisation_accuracy_measured": false,
         "n_quant_layers": 15,
         "total_quant_weights": 5767168,
+        "total_model_params": 17759643,
+        "quant_param_fraction": 0.3247,
         "fp32_mib": 22.0,
         "quant_mib": 1.142,
         "eff_bpw": 1.6607,
         "dram_reduction_vs_fp32": 19.27,
+        "whole_model_fp32_mib": 67.748,
+        "whole_model_mixed_mib": 46.889,
+        "whole_model_mixed_bf16_rest_mib": 24.016,
+        "whole_model_compression_vs_fp32": 1.44,
+        "whole_model_compression_vs_fp32_bf16_rest": 2.82,
         "max_abs_parity_err": 7.152557373046875e-07,
+        "kernel_vs_fp32_ref_max_abs_err": 7.152557373046875e-07,
+        "parity_note": "Float parity between C11 LUT kernel and FP32 reference matvec on identical exported quantised weights (not ternary-vs-BF16 model divergence). Subset compression (19.27x) covers 15 quantised layers (32.47% of the vocab-256 Suite-B model, including core.memory.q_proj).",
         "fp32_step_tok_s": 1580.04,
         "quant_step_tok_s": 2004.73,
         "speedup_vs_fp32": 1.269
@@ -721,18 +770,19 @@
     }
   },
   "verdicts_h1_to_h14": {
-    "H1_decoupled_memory": "PASS_ON_ALGO_PARTIAL_ON_LM",
-    "H2_gauge_canonical_geometry": "PASS_FOR_QUANT_PARTIAL_BF16_TRADEOFF",
-    "H3_H4_adaptive_continuous_refinement": "PARTIAL",
-    "H5_surprise_mdl_objective": "PARTIAL_NEUTRAL_AT_SCALE1",
-    "H6_gauge_wishart_lowbit_sram_c11": "PASS",
-    "H7_wishart_pullback_plasticity": "PASS",
-    "H8_woodbury_context_compiler": "PASS",
-    "H9_H10_phase2_hooks": "UNIT_VERIFIED_PHASE2_INTERFACE",
-    "H11_butterfly_cayley_orthogonal": "PARTIAL_SUBQUADRATIC_TRADEOFF_PASS_ON_3HOP",
-    "H12_delta_sparse_propagation": "PASS",
-    "H13_proximal_constraint_projection": "PASS_ON_LM_PARTIAL_ON_ALGO",
-    "H14a_implicit_adjoint_jfb": "FALSIFIED_ON_NON_CONTRACTIVE_RESIDUAL_CASCADE",
-    "H14b_proof_carrying_skill_patch": "PASS"
+    "H1_decoupled_memory": "NOT_TESTED_AS_REGISTERED",
+    "H2_gauge_canonical_geometry": "PROMOTION_NOT_MET_KILL_UNTESTED_AT_2P1_2P6_BPW",
+    "H3_adaptive_continuous_refinement": "KILL_GATE_MET_LM_PILOT",
+    "H4_continuous_latent_reasoning": "NOT_TESTED_AS_REGISTERED",
+    "H5_surprise_mdl_objective": "NOT_TESTED_AS_REGISTERED_DEGENERATE_SUITE_B",
+    "H6_gauge_wishart_lowbit_sram_c11": "NOT_TESTED_AS_REGISTERED",
+    "H7_wishart_pullback_plasticity": "KILL_GATE_MET_SINGLE_SEED_PILOT",
+    "H8_woodbury_context_compiler": "NOT_TESTED_AS_REGISTERED",
+    "H9_H10_phase2_hooks": "UNIT_VERIFIED_INTERFACE_ONLY",
+    "H11_butterfly_cayley_orthogonal": "KILL_GATE_MET_LM_PILOT",
+    "H12_delta_sparse_propagation": "NOT_TESTED_AS_REGISTERED",
+    "H13_proximal_constraint_projection": "NOT_TESTED_AS_REGISTERED",
+    "H14a_implicit_adjoint_jfb": "FALSIFIED_KILL_GATE_MET",
+    "H14b_proof_carrying_skill_patch": "NOT_TESTED_AS_REGISTERED"
   }
 }

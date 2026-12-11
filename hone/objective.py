@@ -1,10 +1,16 @@
 """H5: Surprise-Weighted / Failure-Boundary MDL Objective vs Matched Uniform-CE Null.
 
-Implements:
-    w_{it} = 1 + alpha * (p_err_{it} - p_bar_i)
+Implements a lower-clamped, sequence-renormalised variant of §2 P5:
+    w_raw_{it} = clamp_min(1 + alpha * (p_err_{it} - p_bar_i), 0.1)
+    w_{it}     = w_raw_{it} / mean_t(w_raw_{it})
 where p_err_{it} = 1 - p_theta(y_{it} | x_{i,<t}) (detached) and p_bar_i is the sequence-mean
-error probability over valid tokens. Note that mean_t(w_{it}) == 1.0 identically, preserving
-loss scale while focusing gradient signal onto failure-boundary / high-surprise tokens.
+error probability over valid tokens. Note two properties:
+1. Pre-registration deviation: the lower clamp at 0.1 and per-sequence renormalisation prevent
+   zero/negative weights when alpha > 1 or p_bar_i is high while preserving mean_t(w_{it}) == 1.0.
+2. Single-target-token degeneracy: on tasks with only 1 supervised token per sequence
+   (all other positions masked by ignore_index, e.g. Suite B), seq_valid == 1, so p_bar_i == p_err_{it}
+   and w_{it} == 1.0 identically regardless of alpha. H5 reweighting is only active on multi-token
+   supervised sequences (max_valid_per_seq > 1).
 
 Combines with:
 - Differentiable ponder-budget MDL regularization around k_target (for H4 adaptive depth)
@@ -102,6 +108,7 @@ def compute_hone_loss(
                 )
 
     total_loss = weighted_ce + ponder_loss + contraction_loss
+    max_valid_per_seq = valid_f.sum(dim=-1).max().detach()
     metrics = {
         "total_loss": total_loss.detach(),
         "raw_ce": raw_ce.detach(),
@@ -111,5 +118,6 @@ def compute_hone_loss(
         "mean_steps": mean_steps.detach(),
         "mean_weight": mean_w.detach(),
         "weight_std": std_w.detach(),
+        "max_valid_per_seq": max_valid_per_seq,
     }
     return total_loss, metrics

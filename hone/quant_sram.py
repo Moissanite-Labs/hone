@@ -204,13 +204,32 @@ class GaugeQuantLinear(GaugeSphereLinear):
             self.register_buffer("sn_u", u_init, persistent=False)
         else:
             self.register_buffer("sn_u", None, persistent=False)
+        self._defer_ema_update: bool = False
+        self._pending_x2_sum: Optional[torch.Tensor] = None
+        self._pending_x2_count: int = 0
 
     @torch.no_grad()
     def _update_curvature_ema(self, x: torch.Tensor) -> None:
         if not self.training or self.quant_mode == "none" or not self.use_wishart_quant:
             return
         x2 = x.detach().float().pow(2).reshape(-1, self.in_features).mean(dim=0)
-        self.act_sq_ema.mul_(self.ema_decay).add_(x2, alpha=1.0 - self.ema_decay)
+        if self._defer_ema_update:
+            if self._pending_x2_sum is None:
+                self._pending_x2_sum = x2.clone()
+            else:
+                self._pending_x2_sum.add_(x2)
+            self._pending_x2_count += 1
+        else:
+            self.act_sq_ema.mul_(self.ema_decay).add_(x2, alpha=1.0 - self.ema_decay)
+
+    @torch.no_grad()
+    def flush_curvature_ema(self) -> None:
+        """Apply deferred curvature observations once after a full iterative forward pass."""
+        if self._pending_x2_count > 0 and self._pending_x2_sum is not None:
+            mean_x2 = self._pending_x2_sum / float(self._pending_x2_count)
+            self.act_sq_ema.mul_(self.ema_decay).add_(mean_x2, alpha=1.0 - self.ema_decay)
+        self._pending_x2_sum = None
+        self._pending_x2_count = 0
 
     def _quantized_weight_and_codes(self) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]:
         if self.quant_mode == "none":
@@ -274,13 +293,16 @@ class GaugeQuantLinear(GaugeSphereLinear):
         return (wf / scale).to(w_eff.dtype)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        self._update_curvature_ema(x)
+        # Quantise using the prior-step curvature EMA BEFORE recording current-batch statistics
+        # so train-mode logits at position t have zero dependence on future tokens t' > t or other batch rows.
         w_eff, _, _ = self._quantized_weight_and_codes()
         if self.spectral_bound > 0.0:
             w_eff = self._apply_spectral_bound(w_eff)
         w_eff = w_eff.to(x.dtype)
         b = self.bias.to(x.dtype) if self.bias is not None else None
-        return F.linear(x, w_eff, b)
+        out = F.linear(x, w_eff, b)
+        self._update_curvature_ema(x)
+        return out
 
 
 # --------------------------------------------------------------------------- #

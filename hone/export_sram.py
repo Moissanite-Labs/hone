@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import hashlib
+import hmac
 import json
 import math
 import os
@@ -541,21 +542,47 @@ class HoneCpuSramRuntime:
             y += np.float32(p_scale) * (b_mat @ (a_eff @ xc))
         return y
 
-    def hot_swap_wishart_patch(self, patch_bytes: bytes) -> Dict[str, Any]:
-        """Verify SHA-256 + decode <=512 KiB Wishart skill patch and bind live in <100ms."""
+    def hot_swap_wishart_patch(
+        self,
+        patch_bytes: bytes,
+        hmac_key: Optional[bytes] = None,
+        require_hmac: bool = False,
+        reject_zero_patch: bool = True,
+    ) -> Dict[str, Any]:
+        """Verify integrity (+ optional HMAC-SHA256) & decode <=512 KiB Wishart patch in <100ms."""
         t0 = time.perf_counter()
         envelope = json.loads(zlib.decompress(patch_bytes).decode("utf-8"))
         receipt = envelope.get("receipt", {})
         layers = envelope.get("layers", {})
-        if receipt.get("schema") != "hone-skill-patch-v1":
-            raise ValueError(f"Unsupported patch schema: {receipt.get('schema')}")
+        schema = receipt.get("schema")
+        if schema == "hone-skill-patch-v2":
+            receipt_meta = {
+                k: v for k, v in receipt.items() if k not in ("payload_sha256", "hmac_sha256")
+            }
+            canonical_body = json.dumps(
+                {"receipt": receipt_meta, "layers": layers},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        elif schema == "hone-skill-patch-v1":
+            canonical_body = json.dumps(layers, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        else:
+            raise ValueError(f"Unsupported patch schema: {schema}")
 
-        canonical_body = json.dumps(layers, sort_keys=True, separators=(",", ":")).encode("utf-8")
         recomputed_sha = hashlib.sha256(canonical_body).hexdigest()
-        if recomputed_sha != receipt.get("payload_sha256"):
+        if not hmac.compare_digest(recomputed_sha, str(receipt.get("payload_sha256", ""))):
             raise ValueError("Wishart skill patch SHA-256 verification failed!")
 
+        stored_hmac = receipt.get("hmac_sha256")
+        if require_hmac or hmac_key is not None:
+            if hmac_key is None or not isinstance(stored_hmac, str):
+                raise ValueError("Wishart skill patch HMAC-SHA256 required but missing!")
+            expected_hmac = hmac.new(hmac_key, canonical_body, hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expected_hmac, stored_hmac):
+                raise ValueError("Wishart skill patch HMAC-SHA256 authentication failed!")
+
         decoded: Dict[str, Tuple[float, np.ndarray, np.ndarray]] = {}
+        max_abs_delta = 0.0
         for name, lp in layers.items():
             a_raw = base64.b64decode(lp["a_int8_b64"])
             b_raw = base64.b64decode(lp["b_int8_b64"])
@@ -565,18 +592,25 @@ class HoneCpuSramRuntime:
             b_sc = np.asarray(lp["b_scales"], dtype=np.float32).reshape(-1, 1)
             a_mat = np.frombuffer(a_raw, dtype=np.int8).reshape(a_sh).astype(np.float32) * a_sc
             b_mat = np.frombuffer(b_raw, dtype=np.int8).reshape(b_sh).astype(np.float32) * b_sc
-            decoded[name] = (float(lp["scaling"]), np.ascontiguousarray(a_mat), np.ascontiguousarray(b_mat))
+            scale_val = float(lp["scaling"])
+            max_abs_delta = max(max_abs_delta, abs(scale_val) * float(np.max(np.abs(a_mat))) * float(np.max(np.abs(b_mat))))
+            decoded[name] = (scale_val, np.ascontiguousarray(a_mat), np.ascontiguousarray(b_mat))
+
+        if reject_zero_patch and max_abs_delta <= 1e-12:
+            raise ValueError("Rejected degenerate all-zero Wishart skill patch!")
 
         self.active_patches = decoded
         self._patch_meta = receipt
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         return {
             "ok": True,
+            "schema": schema,
             "hot_swap_ms": round(elapsed_ms, 3),
             "patch_bytes": len(patch_bytes),
             "patch_kib": round(len(patch_bytes) / 1024.0, 2),
             "n_patched_layers": len(decoded),
             "payload_sha256": recomputed_sha,
+            "hmac_verified": bool(hmac_key is not None),
             "observed_max_leakage": receipt.get("observed_max_leakage"),
             "observed_mean_leakage": receipt.get("observed_mean_leakage"),
         }

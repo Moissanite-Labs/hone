@@ -8,11 +8,13 @@ Zero bare `assert` statements so behavior is identical across:
 
 from __future__ import annotations
 
+import json
 import os
 import resource
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 from typing import Callable, List, Tuple
 
@@ -210,18 +212,28 @@ def test_h5_surprise_mdl_objective() -> None:
     loss_null, m_null = compute_hone_loss(logits, targets, aux=None, cfg=cfg_null)
     _check(abs(float(m_h5["mean_weight"].item()) - 1.0) < 1e-5, f"H5 mean weight != 1.0: {m_h5['mean_weight'].item()}")
     _check(float(m_h5["weight_std"].item()) > 0.1, "H5 weights failed to differentiate easy vs hard tokens")
+    _check(float(m_h5["max_valid_per_seq"].item()) == 12.0, "Unexpected max_valid_per_seq")
     _check(float(loss_h5.item()) > float(loss_null.item()), "H5 failure-boundary loss should weight high-error tokens higher than uniform CE")
     loss_h5.backward()
     _check(logits.grad is not None and torch.isfinite(logits.grad).all().item(), "Non-finite grad in H5 loss")
 
+    # Single-target-token degeneracy check (e.g. Suite B): w == 1 identically regardless of alpha
+    targets_1 = torch.full_like(targets, -100)
+    targets_1[:, -1] = targets[:, -1]
+    loss_1_h5, m_1_h5 = compute_hone_loss(logits.detach(), targets_1, aux=None, cfg=cfg)
+    loss_1_null, _ = compute_hone_loss(logits.detach(), targets_1, aux=None, cfg=cfg_null)
+    _check(float(m_1_h5["max_valid_per_seq"].item()) == 1.0, "Single-target max_valid_per_seq != 1")
+    _check(abs(float(loss_1_h5.item()) - float(loss_1_null.item())) < 1e-6, "Single-target H5 should reduce identically to uniform CE")
+
 
 def test_h6_quant_and_c11_sram_parity() -> None:
-    """Verify H6 STE QAT gradients, Wishart curvature weighting, and exact C11 bit-parity (<1e-5)."""
+    """Verify H6 STE QAT gradients, strict train-mode causality, Wishart weighting, and C11 float parity (<1e-5)."""
     torch.manual_seed(4)
     kernel = HoneSRAMKernel()
     parity = verify_c11_bit_parity(kernel, M=97, K=113, seed=4)
+    _check("bf16_max_abs_err" in parity, "Missing BF16 parity check in verify_c11_bit_parity")
     for k, err in parity.items():
-        _check(err < 1e-5, f"C11 parity check failed for {k}: max_err={err}")
+        _check(err < 1e-5, f"C11 float parity check failed for {k}: max_err={err}")
 
     # Verify QAT backward flows through ternary, q2, q4, and euclidean null
     for qmode, gmode, wishart in [
@@ -237,14 +249,39 @@ def test_h6_quant_and_c11_sram_parity() -> None:
         _check(lin.weight.grad is not None and torch.isfinite(lin.weight.grad).all().item(), f"Bad weight grad for {qmode}/{gmode}")
         _check(float(lin.weight.grad.abs().sum().item()) > 0.0, f"Zero STE grad for {qmode}/{gmode}")
 
-    # Tiny bank benchmark sanity (<300 MiB RSS)
+    # Strict train-mode and eval-mode future-token causality on Hone-Full-Ternary
+    cfg_q = make_scale0_cpu_config(quant_mode="ternary", use_wishart_quant=True, k_max=4)
+    m_a = HoneModel(cfg_q)
+    m_b = HoneModel(cfg_q)
+    m_b.load_state_dict(m_a.state_dict())
+    ids_a = torch.randint(0, cfg_q.vocab_size, (2, 16))
+    ids_b = ids_a.clone()
+    ids_b[:, 8:] = (ids_b[:, 8:] + 7) % cfg_q.vocab_size
+    m_a.train()
+    m_b.train()
+    la_tr, _ = m_a(ids_a)
+    lb_tr, _ = m_b(ids_b)
+    tr_leak = float((la_tr[:, :8] - lb_tr[:, :8]).abs().max().item())
+    _check(tr_leak == 0.0, f"Train-mode future-token causality leaked in Hone-Full-Ternary: max_diff={tr_leak}")
+    m_a.eval()
+    m_b.eval()
+    with torch.no_grad():
+        # Reset EMA to identical buffers before eval causality check
+        m_b.load_state_dict(m_a.state_dict())
+        la_ev, _ = m_a(ids_a)
+        lb_ev, _ = m_b(ids_b)
+    ev_leak = float((la_ev[:, :8] - lb_ev[:, :8]).abs().max().item())
+    _check(ev_leak == 0.0, f"Eval-mode future-token causality leaked in Hone-Full-Ternary: max_diff={ev_leak}")
+
+    # Tiny bank benchmark sanity (<300 MiB RSS) including BLAS & INT8 reference baselines
     b = run_bank_benchmark(n_mats=4, M=128, K=128, passes=5, seed=4)
+    _check("blas_fp32" in b["modes"] and "int8_ref" in b["modes"], "Missing BLAS/INT8 baselines in bank benchmark")
     _check(b["modes"]["ternary_5pack_lut"]["dram_reduction_vs_fp32"] > 15.0, "Ternary 5-pack DRAM reduction < 15x")
     _check(b["modes"]["q2_lut"]["dram_reduction_vs_fp32"] > 12.0, "Q2 4-pack DRAM reduction < 12x")
 
 
 def test_h7_wishart_orthogonality_and_controls() -> None:
-    """Verify Wishart pullback projector suppresses anchor directions while avoiding a=0 rank collapse."""
+    """Verify Wishart pullback projector vs matched-spectrum random-orth, Random-LoRA, & a=0 zero-projector."""
     torch.manual_seed(5)
     d = 32
     # Construct rank-8 dominant anchor subspace + small full-rank background noise (realistic neural activations)
@@ -253,17 +290,22 @@ def test_h7_wishart_orthogonality_and_controls() -> None:
     H_anchor = (U @ torch.diag(torch.linspace(5.0, 20.0, 8, dtype=torch.float64)) @ U.t()) + bg
 
     P_wish, st_w = compute_pullback_projector(H_anchor.float(), mode="wishart_orth", a_rel=0.05)
+    P_rm, st_rm = compute_pullback_projector(H_anchor.float(), mode="random_orth_matched", a_rel=0.05, seed=17)
     P_lora, st_l = compute_pullback_projector(H_anchor.float(), mode="random_lora")
     P_a0, st_0 = compute_pullback_projector(H_anchor.float(), mode="a0_collapse", rank_tol=1e-6)
 
-    # 1. Wishart suppresses anchor energy dramatically vs Random-LoRA
+    # 1. Wishart suppresses anchor energy dramatically vs Random-LoRA and matched-spectrum random-orth
     anchor_norm_w = float(torch.linalg.matrix_norm(P_wish.double() @ U).item())
+    anchor_norm_rm = float(torch.linalg.matrix_norm(P_rm.double() @ U).item())
     anchor_norm_l = float(torch.linalg.matrix_norm(P_lora.double() @ U).item())
     _check(anchor_norm_w < 0.05 * anchor_norm_l, f"Wishart failed to suppress anchor subspace: {anchor_norm_w} vs {anchor_norm_l}")
+    _check(anchor_norm_w < 0.15 * anchor_norm_rm, f"Wishart did not beat matched-spectrum random-orth on anchor suppression: {anchor_norm_w} vs {anchor_norm_rm}")
+    _check(abs(st_rm["trace_ratio"] - st_w["trace_ratio"]) < 1e-6, "random_orth_matched trace_ratio must match wishart_orth")
+    _check(abs(st_rm["effective_plastic_rank"] - st_w["effective_plastic_rank"]) < 1e-5, "random_orth_matched eff rank mismatch")
 
-    # 2. Wishart retains high orthogonal plasticity while a=0 collapses under small full-rank background
+    # 2. Wishart retains high orthogonal plasticity while a=0 collapses to P=0 under full-rank background
     _check(st_w["effective_plastic_rank"] > 20.0, f"Wishart lost orthogonal plasticity: {st_w}")
-    _check(st_0["effective_plastic_rank"] < 1.0, f"a=0 control did not exhibit expected full-rank collapse: {st_0}")
+    _check(st_0["effective_plastic_rank"] < 1.0, f"a=0 zero-projector control did not collapse: {st_0}")
     _check(abs(st_l["trace_ratio"] - 1.0) < 1e-6, "Random-LoRA should have identity projector")
 
 
@@ -316,8 +358,10 @@ def test_scale1_iso_param_iso_flop_accounting_and_scale0_end_to_end() -> None:
     h7 = run_h7_plasticity_experiment(
         hone_bf16, gen, cfg0, adapt_steps=3, batch_size=6, lr=1e-3, device=torch.device("cpu"), use_amp=False
     )
-    _check(set(h7["arms"].keys()) == {"wishart_orth", "random_lora", "a0_collapse"}, "Missing H7 control arms")
+    _check(set(h7["arms"].keys()) == {"wishart_orth", "random_orth_matched", "random_lora", "a0_collapse"}, "Missing H7 control arms")
     _check(h7["arms"]["wishart_orth"]["h14_tamper_rejected"], "H14b tamper detection did not reject corrupted patch")
+    _check(h7["arms"]["wishart_orth"]["h14_tamper_reason"] == "sha256_mismatch", f"Expected sha256_mismatch, got {h7['arms']['wishart_orth']['h14_tamper_reason']}")
+    _check(not h7["arms"]["a0_collapse"]["h14_patch_verified"] and h7["arms"]["a0_collapse"]["h14_all_zero_patch"], "All-zero a0_collapse patch must not count as a verifier pass")
 
     # Verify synthetic LM streams
     tr_ds, va_ds = make_synthetic_lm_streams(vocab_size=256, seq_len=32, train_tokens=1024, val_tokens=256)
@@ -386,21 +430,31 @@ def test_h12_delta_sparse_and_h13_proximal_projection() -> None:
     feas_err = float((torch.matmul(p_lin, A.t()) - b).abs().max().item())
     _check(feas_err < 1e-11, f"Linear conservation feasibility violated: err={feas_err}")
 
-    # End-to-end inside HoneModel with both H12 delta-sparse & H13 proximal projection active
+    # End-to-end inside HoneModel with both H12 delta-sparse & H13 proximal projection active,
+    # plus matched random coordinate-masking null (Null-H12-RandomMask)
     cfg = make_scale0_cpu_config(
         delta_sparse_mode=True,
         delta_sparse_eps=0.10,
+        delta_sparse_random_null=False,
         use_proximal_projection=True,
         proximal_constraint="typed_sphere",
         proximal_groups=4,
     )
     m = HoneModel(cfg)
+    m_rand = HoneModel(cfg.clone(delta_sparse_random_null=True))
+    m_rand.load_state_dict(m.state_dict())
     ids = torch.randint(0, cfg.vocab_size, (2, 12))
     logits, aux = m(ids)
+    logits_rand, aux_rand = m_rand(ids)
     _check("delta_active_per_step" in aux, "Missing H12 delta_active_per_step")
+    # At step 0, identical input state -> exact same active coordinate count under matched random null
+    step0_diff = abs(float(aux["delta_active_per_step"][0].item()) - float(aux_rand["delta_active_per_step"][0].item()))
+    _check(step0_diff < 1e-6, f"Null-H12-RandomMask failed to match step-0 active fraction: diff={step0_diff}")
     _check(float(aux["prox_violation_after"].item()) < 1e-5, f"H13 residual violation too high: {aux['prox_violation_after'].item()}")
     logits.pow(2).mean().backward()
+    logits_rand.pow(2).mean().backward()
     _check(torch.isfinite(m.tok_emb.weight.grad).all().item(), "Non-finite grad with H12+H13")
+    _check(torch.isfinite(m_rand.tok_emb.weight.grad).all().item(), "Non-finite grad with Null-H12-RandomMask")
 
 
 def test_h14_implicit_adjoint_and_skill_patch_verifier() -> None:
@@ -456,11 +510,37 @@ def test_h14_implicit_adjoint_and_skill_patch_verifier() -> None:
     ok_r, _ = verify_wishart_skill_patch(pb_r, grams, max_anchor_leakage=0.10)
     _check(not ok_r, "Unprojected Random-LoRA aligned with anchor subspace MUST fail Wishart leakage verifier")
 
-    # Tampered bytes -> MUST FAIL SHA-256 check
-    bad = bytearray(pb_w)
-    bad[len(bad) // 2] ^= 0x5A
-    ok_tamper, _ = verify_wishart_skill_patch(bytes(bad), grams, max_anchor_leakage=0.10)
-    _check(not ok_tamper, "Tampered skill patch MUST be rejected")
+    # Tampered layer payload (re-compressed valid JSON) -> MUST FAIL SHA-256 check directly (not zlib)
+    env_layer = json.loads(zlib.decompress(pb_w).decode("utf-8"))
+    orig_b64 = env_layer["layers"]["lin"]["a_int8_b64"]
+    env_layer["layers"]["lin"]["a_int8_b64"] = ("B" if orig_b64[0] != "B" else "C") + orig_b64[1:]
+    bad_layer = zlib.compress(json.dumps(env_layer, sort_keys=True, separators=(",", ":")).encode("utf-8"), level=9)
+    ok_tl, info_tl = verify_wishart_skill_patch(bad_layer, grams, max_anchor_leakage=0.10)
+    _check(not ok_tl and info_tl.get("reason") == "sha256_mismatch", f"Layer tamper must trigger sha256_mismatch: {info_tl}")
+
+    # Tampered receipt metadata (skill_name) -> MUST ALSO FAIL SHA-256 check
+    env_meta = json.loads(zlib.decompress(pb_w).decode("utf-8"))
+    env_meta["receipt"]["skill_name"] = "forged_skill"
+    bad_meta = zlib.compress(json.dumps(env_meta, sort_keys=True, separators=(",", ":")).encode("utf-8"), level=9)
+    ok_tm, info_tm = verify_wishart_skill_patch(bad_meta, grams, max_anchor_leakage=0.10)
+    _check(not ok_tm and info_tm.get("reason") == "sha256_mismatch", f"Receipt tamper must trigger sha256_mismatch: {info_tm}")
+
+    # Keyed HMAC-SHA256 authentication: valid key passes, wrong key fails with hmac_mismatch
+    key_ok = b"hone-test-hmac-key-v2"
+    pb_hmac, _ = export_wishart_skill_patch(
+        t_w, grams, skill_name="unit_wishart_hmac", max_anchor_leakage_bound=0.10, hmac_key=key_ok
+    )
+    ok_hk, info_hk = verify_wishart_skill_patch(pb_hmac, grams, max_anchor_leakage=0.10, hmac_key=key_ok, require_hmac=True)
+    _check(ok_hk and info_hk.get("hmac_verified") is True, f"Valid HMAC patch failed: {info_hk}")
+    ok_hk_bad, info_hk_bad = verify_wishart_skill_patch(pb_hmac, grams, max_anchor_leakage=0.10, hmac_key=b"wrong-key", require_hmac=True)
+    _check(not ok_hk_bad and info_hk_bad.get("reason") == "hmac_mismatch", f"Wrong HMAC key not rejected: {info_hk_bad}")
+
+    # All-zero patch (e.g. a0_collapse) -> flagged all_zero_patch and rejected by default
+    t_0 = _Toy()
+    attach_wishart_adapters(t_0, grams, mode="a0_collapse", rank=4, alpha=8.0, rank_tol=1e-6)
+    pb_0, _ = export_wishart_skill_patch(t_0, grams, skill_name="unit_a0", max_anchor_leakage_bound=0.10)
+    ok_0, info_0 = verify_wishart_skill_patch(pb_0, grams, max_anchor_leakage=0.10)
+    _check(not ok_0 and info_0.get("all_zero_patch") is True, f"All-zero patch must be flagged and rejected: {info_0}")
 
 
 def test_h8_woodbury_context_compiler_and_phase2_hooks() -> None:

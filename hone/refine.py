@@ -415,6 +415,7 @@ class IterativeRefinementCore(nn.Module):
         # H12: Delta-sparse residual propagation settings
         self.delta_sparse_mode = cfg.delta_sparse_mode
         self.delta_sparse_eps = float(cfg.delta_sparse_eps)
+        self.delta_sparse_random_null = bool(cfg.delta_sparse_random_null)
 
         # H13: Alternating proximal constraint projection Pi_C(T_theta(x_k))
         if cfg.use_proximal_projection:
@@ -507,7 +508,16 @@ class IterativeRefinementCore(nn.Module):
         with torch.no_grad():
             rms_prev = torch.sqrt(x_prev.float().pow(2).mean(dim=-1, keepdim=True) + 1e-8)
             thresh = self.delta_sparse_eps * rms_prev
-            active_mask = (delta.float().abs() > thresh)
+            mag_mask = (delta.float().abs() > thresh)
+            if self.delta_sparse_mode and self.delta_sparse_random_null:
+                # Matched random coordinate-masking null: keep the exact per-token active count
+                # k_active = mag_mask.sum(dim=-1) uniformly at random across feature coordinates.
+                k_active = mag_mask.sum(dim=-1, keepdim=True)
+                rand_scores = torch.rand(delta.shape, device=delta.device, dtype=torch.float32)
+                ranks = rand_scores.argsort(dim=-1).argsort(dim=-1)
+                active_mask = ranks < k_active
+            else:
+                active_mask = mag_mask
             active_frac = active_mask.float().mean()
         step_aux["delta_active_frac"] = active_frac
 
