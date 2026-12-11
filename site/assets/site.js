@@ -277,8 +277,8 @@
       re: "Part 1 inverted the procedure, Part 2 inverted time. In each, the inversion supplied a criterion the material could not supply for itself." },
     { name: "Pre-register",
       p1: "A nine-gate protocol and a permanent ledger with failed audits kept, then an outside check that cut the eight-way claim down to one exact congruence.",
-      p2: "Hypotheses H1 to H7 with matched nulls and machine-checked proofs where proofs are possible, written down before any result.",
-      re: "Part 1 was checked after its synthesis and corrected in public. Part 2 moved the check to before the first result." }
+      p2: "Hypotheses H1 to H7 with matched nulls and machine-checked proofs where proofs are possible, written down before any result. Then the same Why? turned on our own fresh assumptions, giving a second layer, H8 to H14.",
+      re: "Part 1 was checked after its synthesis and corrected in public. Part 2 moved the check to before the first result, and pointed part of it at itself." }
   ];
   var loopSvg = $("#loop-svg"), tabs = $("#stage-tabs"), cur = 0, timer = null, playBtn = $("#loop-play");
   if (loopSvg && tabs) {
@@ -337,4 +337,21 @@
     });
   }
   function stopLoop() { if (timer) { clearInterval(timer); timer = null; } if (playBtn) playBtn.textContent = "Play the loop"; }
+
+  /* ---------- why? cascade: expand or collapse the open strata ---------- */
+  var strataBtn = $("#strata-toggle");
+  if (strataBtn) {
+    var layers = $$("#strata .layer:not(.sealed)");
+    var paintStrata = function () {
+      var allOpen = layers.every(function (l) { return l.open; });
+      strataBtn.textContent = allOpen ? "Collapse all" : "Expand all";
+    };
+    strataBtn.addEventListener("click", function () {
+      var open = !layers.every(function (l) { return l.open; });
+      layers.forEach(function (l) { l.open = open; });
+      paintStrata();
+    });
+    layers.forEach(function (l) { l.addEventListener("toggle", paintStrata); });
+    paintStrata();
+  }
 })();

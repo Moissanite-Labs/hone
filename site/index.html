@@ -29,10 +29,11 @@
     <nav class="nav" aria-label="Sections">
       <a href="#prologue">Part 1</a>
       <a href="#threads">Threads</a>
-      <a href="#turn">The question</a>
+      <a href="#turn">Question</a>
       <a href="#constellation">Constellation</a>
-      <a href="#lens">2040 lens</a>
-      <a href="#pattern">The pattern</a>
+      <a href="#lens">2040</a>
+      <a href="#cascade">Why?</a>
+      <a href="#pattern">Pattern</a>
       <a href="#record">Record</a>
     </nav>
     <div class="toggles">
@@ -58,7 +59,7 @@
         <a class="btn" href="#pattern">Why it happened twice</a>
       </div>
       <div class="hero-meta">
-        <span><b>7</b> threads</span><span><b>1</b> question</span><span><b>7</b> blind spots</span><span><b>H1–H7</b> pre-registered</span>
+        <span><b>7</b> threads</span><span><b>1</b> question</span><span><b>7</b> blind spots</span><span><b>H1–H14</b> pre-registered, in two layers</span>
       </div>
     </div>
     <figure class="hero-fig" aria-labelledby="hero-cap">
@@ -253,11 +254,55 @@
   </div>
 </section>
 
+<!-- ======================= WHY? CASCADE ======================= -->
+<section class="chapter cascade" id="cascade">
+  <div class="wrap">
+    <div class="prose rv">
+      <p class="kicker"><b>05</b> The cascade · Interactive</p>
+      <h2>Why? And then, <em>why that?</em></h2>
+      <p class="lede">A child who keeps asking why is not being difficult; they are digging. The first layer of answers peels off defaults the field inherited. The awkward part comes next, when the same question has to be turned on the answers we have just given, because our own fresh assumptions were inherited from somewhere too, only more recently.</p>
+    </div>
+    <div class="strata-bar rv">
+      <span class="note">Each layer is opened only once the layer above has been written down as hypotheses.</span>
+      <button class="flip" type="button" id="strata-toggle">Expand all</button>
+    </div>
+    <div class="strata" id="strata">
+      <details class="layer rv" data-depth="1" open>
+        <summary><span class="depth">Layer 1</span><span class="lt">2026's inherited defaults</span><span class="hs">H1–H7</span></summary>
+        <div class="layer-body">
+          <p>The seven blind spots on the <a href="#lens">2040 wall</a>: things the era took for granted, each peeled off by the retrodictive question and each traced to a thread we had already been following. This layer asks <em>why does everyone do it this way?</em></p>
+        </div>
+      </details>
+      <details class="layer rv" data-depth="2" open>
+        <summary><span class="depth">Layer 2</span><span class="lt">Our own fresh assumptions</span><span class="hs">H8–H14</span></summary>
+        <div class="layer-body">
+          <p>Once Hone had a shape, we asked the child's question of it. This layer asks <em>why are we doing it this way?</em>, which is harder, because these defaults felt like our own decisions. Seven turned out to be inherited. Each is now a hypothesis rather than a choice, and the preregistration holds the exact wording.</p>
+          <ol class="whys">
+            <li><span class="h">H8</span><p class="why">Why does what a model remembers of the moment live apart from what it knows?</p><p class="was">We had kept short-term memory and long-term knowledge as two separate stores, because every system we learnt from did.</p></li>
+            <li><span class="h">H9</span><p class="why">Why must an answer be written strictly left to right?</p><p class="was">We had assumed the order of reading is the order of thinking.</p></li>
+            <li><span class="h">H10</span><p class="why">Why does the same information, rearranged by a symmetry, count as new?</p><p class="was">We had treated examples that differ only by a change of gauge as different data.</p></li>
+            <li><span class="h">H11</span><p class="why">Why must every part talk to every other part?</p><p class="was">We had accepted dense, all-to-all mixing as the price of expressiveness.</p></li>
+            <li><span class="h">H12</span><p class="why">Why recompute the whole state when only a little has changed?</p><p class="was">We had paid the full cost again at every step, even when most of it was already settled.</p></li>
+            <li><span class="h">H13</span><p class="why">Why are tools bolted on from outside rather than part of the thinking?</p><p class="was">We had treated calling a tool as an interruption to reasoning instead of a move within it.</p></li>
+            <li><span class="h">H14</span><p class="why">Why must learning remember every step it took, and why does it end as a sealed file?</p><p class="was">We had accepted memory that grows with the length of learning, and models shipped as isolated, static artefacts.</p></li>
+          </ol>
+        </div>
+      </details>
+      <!-- New layers slot in here: copy a <details class="layer"> block, set data-depth, and drop the "sealed" class. -->
+      <details class="layer sealed" data-depth="3"><summary><span class="depth">Layer 3</span><span class="lt">Not yet dug</span><span class="hs">reserved</span></summary><div class="layer-body"><p>Opens once Layer 2 has survived its own tests, or failed them informatively.</p></div></details>
+      <details class="layer sealed" data-depth="4"><summary><span class="depth">Layer 4</span><span class="lt">Not yet dug</span><span class="hs">reserved</span></summary><div class="layer-body"><p>Reserved.</p></div></details>
+      <details class="layer sealed" data-depth="5"><summary><span class="depth">Layer 5</span><span class="lt">Not yet dug</span><span class="hs">reserved</span></summary><div class="layer-body"><p>Reserved.</p></div></details>
+      <details class="layer sealed" data-depth="6"><summary><span class="depth">Layer 6</span><span class="lt">Bedrock?</span><span class="hs">reserved</span></summary><div class="layer-body"><p>If there is a bedrock, it is wherever the question stops producing anything that could fail.</p></div></details>
+    </div>
+    <p class="aside-warn rv">Self-directed scepticism is the part of the pattern that is easiest to skip, because the first layer already feels like a discovery. Part 1 left that correction to an outside check. Turning the question inward is how Part 2 tries to make it first, before anyone else has to.</p>
+  </div>
+</section>
+
 <!-- ======================= META-PATTERN ======================= -->
 <section class="chapter meta" id="pattern">
   <div class="wrap">
     <div class="prose rv">
-      <p class="kicker"><b>05</b> Spotlight · The meta-pattern</p>
+      <p class="kicker"><b>06</b> Spotlight · The meta-pattern</p>
       <h2>Why this <em>happened twice</em>.</h2>
       <p class="lede">Twice now, a long stretch of apparently undisciplined wandering has ended in a sudden and specific synthesis. Twice is not a law. It is enough to ask what the two runs share, and whether the shared part is doing the work or only decorating it afterwards.</p>
     </div>
@@ -282,6 +327,7 @@
         <h3>Immediate pre-registration and steelmanning</h3>
         <p class="tag">Lock it into things that can fail, before enthusiasm softens it</p>
         <p>The moment of synthesis is exactly when a mind is least able to tell structure from resemblance. So the vision gets written down at once as falsifiable hypotheses with matched nulls, machine-checked proofs where proofs are possible, and the strongest version of each opposing case. Part 1 learnt this by being corrected in public; Part 2 builds the correction in before the first result.</p>
+        <p style="margin-top:1em">Steelmanning includes the case against ourselves. Once the first layer of hypotheses is written, the same question gets turned on our own fresh assumptions, and whatever it peels off becomes the next layer. The <a href="#cascade">cascade</a> is that move, repeated until it stops producing anything that could fail.</p>
       </div></li>
     </ol>
 
@@ -331,13 +377,13 @@
 <section class="chapter" id="record">
   <div class="wrap">
     <div class="prose rv">
-      <p class="kicker"><b>06</b> The record</p>
+      <p class="kicker"><b>07</b> The record</p>
       <h2>Where the claims <em>can be checked</em>.</h2>
       <p class="lede">This page is the story of how the hypotheses arose. The specifications, the nulls and the proofs live in the repository, and where the two disagree the repository wins.</p>
     </div>
     <div class="record">
       <a class="rec rv" href="https://github.com/Moissanite-Labs/hone#readme"><span class="where">Moissanite-Labs/hone · README.md</span><h3>Hone, in one page</h3><p>What the programme is and how the repository is laid out.</p></a>
-      <a class="rec rv" href="https://github.com/Moissanite-Labs/hone/blob/main/docs/PREREGISTRATION.md"><span class="where">docs/PREREGISTRATION.md</span><h3>Preregistration</h3><p>Hypotheses H1 to H7, their matched nulls and what would count as failure, fixed before results.</p></a>
+      <a class="rec rv" href="https://github.com/Moissanite-Labs/hone/blob/main/docs/PREREGISTRATION.md"><span class="where">docs/PREREGISTRATION.md</span><h3>Preregistration</h3><p>Hypotheses H1 to H14 in two layers, their matched nulls and what would count as failure, fixed before results.</p></a>
       <a class="rec rv" href="https://github.com/Moissanite-Labs/hone/blob/main/docs/ARCHITECTURE.md"><span class="where">docs/ARCHITECTURE.md</span><h3>Architecture</h3><p>The technical design, written separately from this story and authoritative over it.</p></a>
       <a class="rec rv" href="https://github.com/Moissanite-Labs/hone/tree/main/lean"><span class="where">lean/</span><h3>Machine-checked proofs</h3><p>The parts of the argument a proof assistant can hold us to.</p></a>
       <a class="rec part1 rv" href="https://foundation-0.github.io/cave-expedition/"><span class="where">Foundation-0/cave-expedition</span><h3>Cave Expedition, Part 1</h3><p>The field record, the ledger and the outside rulings that cut the first synthesis down to size.</p></a>
