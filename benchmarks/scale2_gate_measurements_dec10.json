@@ -1,0 +1,42 @@
+{
+  "source": "Scale-2 braided Hone-0 prototype (single seed s=42): benchmarks/results_phase1_h14a_dec10.json, results_scale2_lm_dec10.json, results_scale2_algo_dec10.json, results_scale2_h7_lm_calibrated_dec10.json, and results_local_sram_scale2_dec10.json. All verdicts below are strictly provisional (1/3 seeds).",
+  "scale": "scale2",
+  "seeds": 1,
+  "hypotheses": {
+    "H2": {
+      "metrics": {
+        "ppl_degradation_pct_vs_fp16_at_2bit_or_ternary": 28.32,
+        "rel_ppl_reduction_pct_vs_ungauged_null_at_2bit_or_ternary": 15.73
+      },
+      "notes": "WT103 held-out PPL: Hone-0-Scale2-Braided-Ternary (130.65M, 1.6358 bpw ternary / 2.0614 bpw overall) = 30.8725 vs Baseline-Transformer-Scale2-BF16 (133.06M, 16 bpw) = 24.0593 (+28.32% gap; FWEDU +25.15%: 42.8301 vs 34.2218) and vs Null-H6-Scale2-EuclideanTernary (130.62M, 1.6358 bpw) = 36.6358 (15.73% relative PPL reduction on WT103; 13.98% on FWEDU: 42.8301 vs 49.7896). BF16 dense Transformer stands in for FP16 and differs in architecture as well as bit-width; no 2.1-2.6 bpw arm was run, so the registered 2.1-2.6 bpw kill gate is untested. On multi-hop L=256 algorithmic reasoning, Hone-0-Scale2-Braided-Ternary beats Baseline-Transformer-Scale2-BF16 by +4.49 pp (52.02% vs 47.53%) and Null-H6 by +12.44 pp (52.02% vs 39.58%)."
+    },
+    "H6": {
+      "metrics": {
+        "oracle_max_divergence": 1.073e-06,
+        "wallclock_speedup_x_vs_int8": 3.56
+      },
+      "notes": "Measured on real trained 130.65M Scale-2 weights (hone_scale2_167bpw.hsram, 32.08 MiB total = 23.82 MiB ternary + 8.03 MiB INT8 emb + 0.23 MiB aux) on Intel i9-11900H (24 MiB L3, single thread, gcc -O3 -march=native -std=c11). Layer C11 parity max_err = 1.073e-06 across 10 probed layers (<= 1e-4); 3-block (30.87M weight) bank C11 Ternary5-LUT (1.958 ms/pass, 5.99 MiB) vs NumPy dequant+BLAS INT8 ref (6.967 ms/pass, 29.54 MiB, 3.56x), NumPy BLAS FP32 sgemv (5.587 ms/pass, 117.75 MiB, 2.85x), C11 FP32 (7.731 ms/pass, 3.95x), C11 BF16 (12.248 ms/pass, 6.25x). Caveat: int8_ref is NumPy dequant-then-BLAS rather than a native AVX-512 VNNI llama.cpp INT8 kernel, and integer bit-exact oracle + hardware RAPL J/tok telemetry remain untested."
+    },
+    "H7": {
+      "metrics": {
+        "retained_base_accuracy_pct": 66.55,
+        "target_gain_pct_of_unconstrained": 124.89,
+        "beats_a0_null_on_pareto": true
+      },
+      "notes": "Two Scale-2 H7 domains were measured. (1) Accuracy-based Algo L=256 (a_rel=0.05, 120 steps, lr=1.5e-3): pre_anchor_acc=51.66%, post_anchor_acc=34.38% (66.55% retained, triggering the >=95% kill threshold at this aggressive lr, though still 2.20x less forgetting than unconstrained LoRA 13.57% / 3.37x less CE drift / 10.10x lower leakage) with +58.30 pp Skill-B gain vs LoRA +46.68 pp (124.89% of unconstrained). (2) Calibrated LM on reloaded .hsram (a_rel=0.004, 80 steps, cosine lr 4e-4->4e-5): WT103 anchor PPL 30.8731->30.8739 (+0.0008 PPL, 99.997% inverse-PPL retention, 820.6x less PPL drift than unconstrained LoRA +0.6565) with +0.0712 held-out STEM PPL lift (32.3% of LoRA's +0.2203 lift) and 2.37x lower leakage. Note: train_scale2.py ran untrained random_lora_null rather than a trained random-orthogonal projector null, so beats_random_orthogonal_null_on_pareto is omitted."
+    },
+    "H8": {
+      "metrics": {
+        "post_unload_divergence_fp32": 0.0,
+        "unload_exactly_reversible": true
+      },
+      "notes": "Incremental Woodbury vs closed-form exact parity verified up to L=512 (d_k=128): max_abs_err <= 1.549e-14, constant 32,768 B state (8.0x smaller than KV cache at L=512), and exact 0.0 divergence on state unload/reset. Registered T >= 8192 long-context recall vs matched-byte KV-eviction null was not run in Scale-2."
+    },
+    "H14": {
+      "metrics": {
+        "implicit_adjoint_diverged": false
+      },
+      "notes": "Phase 1 tested H14a-Contractive (spectral-norm gamma in {0.65, 0.80}, Banach damping 0.8, 1- and 2-step phantom gradients) at Scale-1 (19.7M, WT103, K=6 forward steps rather than registered K >= 8). Best implicit arm (g=0.80, m=2) converged without divergence (58.120 PPL vs 992.62 unigram floor, 2.29x lower peak VRAM: 3956.9 vs 9044.2 MiB) but trailed unrolled Hone-Full-BF16 (50.095 PPL) by +8.025 PPL (+16.02%), cleanly failing our +1.5 PPL Scale-2 inclusion kill gate (+3.342 PPL from contractive step-invariance + 4.683 PPL from 2-step phantom truncation) and was excluded from Scale-2. Registered K >= 8 metrics and 4-patch multi-skill composition remain untested (single 301.93 KiB signed patch hot-swapped in 6.50 ms with corrupt-zlib and payload-SHA256 tamper rejection verified)."
+    }
+  }
+}

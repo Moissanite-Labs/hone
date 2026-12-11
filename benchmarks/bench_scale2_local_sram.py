@@ -64,7 +64,14 @@ def _detect_cpu_info() -> Dict[str, Any]:
                 l3_cache = line.split(":", 1)[1].strip()
     except OSError:
         pass
-    return {"cpu_model": model_name, "l3_cache_reported": l3_cache, "n_cpus": os.cpu_count() or 1}
+    return {
+        "cpu_model": model_name,
+        "l3_cache_reported": l3_cache,
+        "n_cpus": os.cpu_count() or 1,
+        "c11_compiler_flags": "gcc -O3 -march=native -shared -fPIC -std=c11 -Wall -Wextra -Werror",
+        "openblas_num_threads": os.environ.get("OPENBLAS_NUM_THREADS", "unset"),
+        "omp_num_threads": os.environ.get("OMP_NUM_THREADS", "unset"),
+    }
 
 
 def _unpack_ternary5_to_fp32(packed: np.ndarray, row_scale: np.ndarray, M: int, K: int) -> np.ndarray:
@@ -81,16 +88,33 @@ def _unpack_ternary5_to_fp32(packed: np.ndarray, row_scale: np.ndarray, M: int, 
     return np.ascontiguousarray(w, dtype=np.float32)
 
 
+def _unpack_ternary5_to_int8(packed: np.ndarray, row_scale: np.ndarray, M: int, K: int) -> tuple[np.ndarray, np.ndarray]:
+    """Exact symmetric per-row INT8 representation of the same trained ternary5 weights."""
+    n_groups = (K + 4) // 5
+    p = packed.reshape(M, n_groups).astype(np.int32)
+    out = np.empty((M, n_groups * 5), dtype=np.int8)
+    rem = p
+    for j in range(5):
+        code = ((rem % 3) - 1) * 127
+        out[:, j::5] = code.astype(np.int8)
+        rem = rem // 3
+    q = np.ascontiguousarray(out[:, :K], dtype=np.int8)
+    sc = np.ascontiguousarray(row_scale.astype(np.float32) / np.float32(127.0), dtype=np.float32)
+    return q, sc
+
+
 def _benchmark_scale2_bank_dram_cut(
     rt: Any,
     passes: int = 8,
     max_layers_in_bank: int = 3,
 ) -> Dict[str, Any]:
-    """Compare real C11 wall-clock & DRAM traffic on actual trained Scale-2 core projections.
+    """Compare real CPU wall-clock & DRAM traffic on actual trained Scale-2 core projections.
 
-    Uses up to `max_layers_in_bank` core blocks (e.g. 3 blocks = 30.8M weights = 123 MiB FP32 > 5x L3,
-    61.7 MiB BF16 > 2.5x L3, vs 6.2 MiB Ternary5 100% L3 SRAM-resident) and frees FP32 before
-    allocating BF16 so process VmHWM remains strictly <250 MiB!
+    Uses up to `max_layers_in_bank` core blocks (e.g. 3 blocks = 30.87M weights = 117.75 MiB FP32 > 4.9x L3,
+    58.88 MiB BF16 > 2.4x L3, 29.51 MiB INT8 > 1.2x L3, vs 5.99 MiB Ternary5 100% L3 SRAM-resident)
+    and frees each dense buffer before allocating the next so process VmHWM remains strictly <250 MiB.
+    Includes BOTH scalar C11 (FP32, BF16) AND NumPy BLAS FP32 sgemv + Symmetric Per-Row INT8 reference rows
+    computed on the exact same dequantized trained weights.
     """
     lib = rt.lib
     # Collect actual core block linear layers (up to max_layers_in_bank)
@@ -124,7 +148,6 @@ def _benchmark_scale2_bank_dram_cut(
         layer_specs.append((lname, M, K, packed, scale))
 
     # 1. Measure Ternary5 SRAM-LUT directly on the REAL trained packed weights in rt._views
-    # Warmup 1 pass
     for _, M, K, packed, scale in layer_specs:
         lib.hone_ternary_5pack_lut_matvec(
             packed.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
@@ -147,10 +170,9 @@ def _benchmark_scale2_bank_dram_cut(
             chk_t5 += float(ys[M][0])
     t5_s = time.perf_counter() - t0
 
-    # 2. Measure FP32 C11 baseline on the EXACT SAME dequantized trained weights (freed immediately to stay <300 MiB)
+    # 2. Measure FP32 C11 scalar AND NumPy BLAS FP32 sgemv on EXACT SAME dequantized trained weights
     fp32_mats = [_unpack_ternary5_to_fp32(packed, scale, M, K) for _, M, K, packed, scale in layer_specs]
     fp32_bytes = sum(int(m.nbytes) for m in fp32_mats)
-    # Warmup
     for (_, M, K, _, _), mat in zip(layer_specs, fp32_mats):
         lib.hone_fp32_matvec(
             mat.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
@@ -170,10 +192,21 @@ def _benchmark_scale2_bank_dram_cut(
             )
             chk_fp32 += float(ys[M][0])
     fp32_s = time.perf_counter() - t0
+
+    # NumPy BLAS FP32 sgemv (reuses fp32_mats before freeing — 0 extra peak RSS!)
+    for (_, M, K, _, _), mat in zip(layer_specs, fp32_mats):
+        _ = mat @ xs[K]
+    t0 = time.perf_counter()
+    chk_blas = 0.0
+    for _ in range(passes):
+        for (_, M, K, _, _), mat in zip(layer_specs, fp32_mats):
+            out_b = mat @ xs[K]
+            chk_blas += float(out_b[0])
+    blas_s = time.perf_counter() - t0
     del fp32_mats
     gc.collect()
 
-    # 3. Measure BF16 C11 baseline on the EXACT SAME dequantized trained weights (zero overlap with FP32!)
+    # 3. Measure BF16 C11 scalar on EXACT SAME dequantized trained weights (zero overlap with FP32!)
     bf16_mats = [
         np.ascontiguousarray((_unpack_ternary5_to_fp32(packed, scale, M, K).view(np.uint32) >> 16).astype(np.uint16))
         for _, M, K, packed, scale in layer_specs
@@ -201,24 +234,57 @@ def _benchmark_scale2_bank_dram_cut(
     del bf16_mats
     gc.collect()
 
+    # 4. Measure Symmetric Per-Row INT8 reference (NumPy dequant + BLAS) on EXACT SAME trained weights
+    int8_mats = [_unpack_ternary5_to_int8(packed, scale, M, K) for _, M, K, packed, scale in layer_specs]
+    int8_bytes = sum(int(q.nbytes + sc.nbytes) for q, sc in int8_mats)
+    for (_, M, K, _, _), (q, sc) in zip(layer_specs, int8_mats):
+        _ = (q.astype(np.float32) @ xs[K]) * sc
+    t0 = time.perf_counter()
+    chk_int8 = 0.0
+    for _ in range(passes):
+        for (_, M, K, _, _), (q, sc) in zip(layer_specs, int8_mats):
+            out_i8 = (q.astype(np.float32) @ xs[K]) * sc
+            chk_int8 += float(out_i8[0])
+    int8_s = time.perf_counter() - t0
+    del int8_mats
+    gc.collect()
+
     return {
         "n_core_blocks_benchmarked": n_blk,
         "n_matrices": len(layer_specs),
         "total_weights": total_weights,
         "passes": passes,
         "ternary5_mib": round(total_t5_bytes / (1024.0 * 1024.0), 3),
+        "int8_mib": round(int8_bytes / (1024.0 * 1024.0), 3),
         "bf16_mib": round(bf16_bytes / (1024.0 * 1024.0), 3),
         "fp32_mib": round(fp32_bytes / (1024.0 * 1024.0), 3),
         "dram_traffic_reduction_vs_fp32": round(float(fp32_bytes) / float(max(1, total_t5_bytes)), 2),
         "dram_traffic_reduction_vs_bf16": round(float(bf16_bytes) / float(max(1, total_t5_bytes)), 2),
+        "dram_traffic_reduction_vs_int8": round(float(int8_bytes) / float(max(1, total_t5_bytes)), 2),
         "ternary5_ms_per_pass": round((t5_s / passes) * 1000.0, 3),
+        "blas_fp32_ms_per_pass": round((blas_s / passes) * 1000.0, 3),
+        "int8_ref_ms_per_pass": round((int8_s / passes) * 1000.0, 3),
         "bf16_ms_per_pass": round((bf16_s / passes) * 1000.0, 3),
         "fp32_ms_per_pass": round((fp32_s / passes) * 1000.0, 3),
         "speedup_vs_fp32": round(fp32_s / max(t5_s, 1e-9), 2),
+        "speedup_vs_blas_fp32": round(blas_s / max(t5_s, 1e-9), 2),
         "speedup_vs_bf16": round(bf16_s / max(t5_s, 1e-9), 2),
+        "speedup_vs_int8_ref": round(int8_s / max(t5_s, 1e-9), 2),
         "ternary5_eff_gbps": round((total_t5_bytes * passes) / (max(t5_s, 1e-9) * 1e9), 2),
+        "blas_fp32_eff_gbps": round((fp32_bytes * passes) / (max(blas_s, 1e-9) * 1e9), 2),
         "fp32_eff_gbps": round((fp32_bytes * passes) / (max(fp32_s, 1e-9) * 1e9), 2),
-        "checksums_guard": [round(chk_t5, 3), round(chk_bf16, 3), round(chk_fp32, 3)],
+        "checksums_guard": {
+            "ternary5": round(chk_t5, 3),
+            "fp32_c11": round(chk_fp32, 3),
+            "fp32_blas": round(chk_blas, 3),
+            "bf16_c11": round(chk_bf16, 3),
+            "int8_ref": round(chk_int8, 3),
+        },
+        "note": (
+            "Subset bank benchmark (3 of 6 core blocks = 30.87M weights) so dense FP32/BF16 references "
+            "fit inside local <300 MiB RAM budget while exceeding L3 cache. Whole-model footprint is "
+            "reported separately in binary_manifest (32.08 MiB total = 23.82 MiB ternary + 8.03 MiB INT8 emb)."
+        ),
     }
 
 
@@ -424,7 +490,10 @@ def main() -> None:
         "top1_match": report["numerical_parity"]["e2e_top1_token_agreement"],
         "decode_adaptive_tok_s": decode_adaptive["tok_per_s"],
         "bank_dram_cut_vs_fp32": bank_bench["dram_traffic_reduction_vs_fp32"],
-        "bank_speedup_vs_fp32": bank_bench["speedup_vs_fp32"],
+        "bank_speedup_vs_fp32_c11": bank_bench["speedup_vs_fp32"],
+        "bank_speedup_vs_fp32_blas": bank_bench["speedup_vs_blas_fp32"],
+        "bank_speedup_vs_bf16_c11": bank_bench["speedup_vs_bf16"],
+        "bank_speedup_vs_int8_ref": bank_bench["speedup_vs_int8_ref"],
         "hot_swap_ms": patch_res.get("hot_swap_ms_mean"),
         "rss_delta_mib": report["local_ram_budget_receipt"]["rss_delta_mib"],
         "pytorch_imported": report["pytorch_imported"],

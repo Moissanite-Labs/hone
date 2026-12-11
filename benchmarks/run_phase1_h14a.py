@@ -1,7 +1,7 @@
-"""Phase 1 Law-2 Steelman Repair Test of H14a (H14a-Contractive) at Scale-1 (19.7M).
+"""Phase 1 Contractive Steelman Repair Test of H14a (H14a-Contractive) at Scale-1 (19.7M).
 
 Scale-1 falsified unconstrained H14a on non-contractive residual loops (974.1 -> 965.7 PPL,
-unigram floor). This script executes a strict head-to-head Law-2 steelman test of
+unigram floor). This script executes a strict head-to-head contractive steelman test of
 H14a-Contractive (explicit Banach contraction factor gamma in (0.5, 0.85), spectral-norm
 bounding, Krasnoselskii-Mann Banach residual damping eta, per-step x_0 input injection,
 and warm-started m-step phantom gradients) against explicit unrolled Hone-Full-BF16 on the
