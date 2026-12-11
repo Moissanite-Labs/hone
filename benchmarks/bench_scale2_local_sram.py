@@ -147,7 +147,7 @@ def _benchmark_scale2_bank_dram_cut(
             chk_t5 += float(ys[M][0])
     t5_s = time.perf_counter() - t0
 
-    # 2. Measure FP32 C11 baseline on the EXACT SAME dequantized trained weights (freed immediately for K-06!)
+    # 2. Measure FP32 C11 baseline on the EXACT SAME dequantized trained weights (freed immediately to stay <300 MiB)
     fp32_mats = [_unpack_ternary5_to_fp32(packed, scale, M, K) for _, M, K, packed, scale in layer_specs]
     fp32_bytes = sum(int(m.nbytes) for m in fp32_mats)
     # Warmup
@@ -272,10 +272,10 @@ def main() -> None:
 
     # 2. Real end-to-end single-token autoregressive CPU decode throughput (adaptive early-exit + full)
     def _bench_decode(early_exit: bool, n_toks: int) -> Dict[str, Any]:
-        st = rt.init_decode_state(max_len=max(64, n_toks + 8))
-        # Warmup 2 tokens
+        st = rt.init_decode_state(max_len=max(64, n_toks + 16))
+        # Warmup 6 tokens to stabilize CPU frequency scaling and L3 cache residency
         tok = int(sample_ids[0])
-        for _ in range(2):
+        for _ in range(6):
             lg, _ = rt.decode_token(tok, st, early_exit=early_exit, compute_logits=True)
             tok = int(np.argmax(lg))
         t0 = time.perf_counter()
@@ -295,7 +295,7 @@ def main() -> None:
         }
 
     decode_adaptive = _bench_decode(early_exit=True, n_toks=args.decode_tokens)
-    decode_full = _bench_decode(early_exit=False, n_toks=max(4, args.decode_tokens // 2))
+    decode_full = _bench_decode(early_exit=False, n_toks=args.decode_tokens)
 
     # 3. Live Wishart-Orthogonal Micro-Plasticity Patch (<100ms hot-swap + tamper rejection + logit delta)
     patch_path = stage_dir / args.patch_file
@@ -363,7 +363,7 @@ def main() -> None:
             "tamper_rejected": bool(tamper_corrupt_rejected and tamper_sha_rejected),
         }
 
-    # 4. Real multi-layer Scale-2 bank DRAM traffic & speedup benchmark (K-06 <300 MiB safe!)
+    # 4. Real multi-layer Scale-2 bank DRAM traffic & speedup benchmark (<300 MiB RSS delta budget)
     bank_bench = _benchmark_scale2_bank_dram_cut(rt, passes=args.bank_passes, max_layers_in_bank=args.bank_blocks)
     mem_end = _rss_current_and_hwm_mib()
 
@@ -404,7 +404,7 @@ def main() -> None:
         },
         "scale2_core_bank_dram_benchmark": bank_bench,
         "wishart_live_hot_swap": patch_res,
-        "local_ram_k06_receipt": {
+        "local_ram_budget_receipt": {
             "start_rss_mib": mem_start["rss_mib"],
             "after_load_rss_mib": mem_after_load["rss_mib"],
             "peak_hwm_mib": mem_end["hwm_mib"],
@@ -426,7 +426,7 @@ def main() -> None:
         "bank_dram_cut_vs_fp32": bank_bench["dram_traffic_reduction_vs_fp32"],
         "bank_speedup_vs_fp32": bank_bench["speedup_vs_fp32"],
         "hot_swap_ms": patch_res.get("hot_swap_ms_mean"),
-        "rss_delta_mib": report["local_ram_k06_receipt"]["rss_delta_mib"],
+        "rss_delta_mib": report["local_ram_budget_receipt"]["rss_delta_mib"],
         "pytorch_imported": report["pytorch_imported"],
     }, indent=2), flush=True)
 
