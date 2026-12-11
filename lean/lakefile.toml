@@ -1,0 +1,6 @@
+name = "HoneCore"
+defaultTargets = ["HoneCore"]
+
+[[lean_lib]]
+name = "HoneCore"
+moreLeanArgs = ["-DwarningAsError=true"]
