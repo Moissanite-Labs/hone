@@ -101,7 +101,8 @@
   });
   var spots = $$(".card").map(function (c) {
     var link = $(".future a", c);
-    return { i: +c.dataset.i, short: c.dataset.short, title: $(".past h3", c).textContent, sees: $(".future p", c).textContent, h: link ? link.textContent.split(" ")[0] : "", href: link ? link.href : "#" };
+    var label = link ? link.textContent.split("·")[0].trim() : "";
+    return { i: +c.dataset.i, short: c.dataset.short, title: $(".past h3", c).textContent, sees: $(".future p", c).textContent, h: label, href: link ? link.href : "#" };
   });
   var svg = $("#const-svg"), chipsBox = $("#const-chips"), detail = $("#const-detail");
   var sel = null; /* {kind:"thread"|"pillar", i} */
@@ -277,7 +278,7 @@
       re: "Part 1 inverted the procedure, Part 2 inverted time. In each, the inversion supplied a criterion the material could not supply for itself." },
     { name: "Pre-register",
       p1: "A nine-gate protocol and a permanent ledger with failed audits kept, then an outside check that cut the eight-way claim down to one exact congruence.",
-      p2: "Hypotheses H1 to H7 with matched nulls and machine-checked proofs, written down before any result. Then the same Why? turned recursively on our own fresh assumptions across Layers 2 to 5 (H8 to H23), until Layer 6 hit four proved physical and mathematical walls where peeling stops.",
+      p2: "The seven blind spots motivated Layer 1's registered hypotheses (H1 to H7) with matched nulls and machine-checked algebraic identities for 21 of the 23 hypotheses, written down before results. Then the same Why? turned recursively on our own fresh assumptions across Layers 2 to 5 (H8 to H23), stopping at Layer 6 where further peeling collides with four cited physical and mathematical walls.",
       re: "Part 1 was checked after its synthesis and corrected in public. Part 2 moved the check to before the first result, and pointed part of it at itself." }
   ];
   var loopSvg = $("#loop-svg"), tabs = $("#stage-tabs"), cur = 0, timer = null, playBtn = $("#loop-play");
