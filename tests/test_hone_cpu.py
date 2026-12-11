@@ -475,13 +475,19 @@ def test_h8_woodbury_context_compiler_and_phase2_hooks() -> None:
     acc_wb = float((sim.argmax(dim=-1) == torch.arange(24).unsqueeze(0)).float().mean().item())
     _check(acc_wb >= 0.95, f"Woodbury associative recall unexpectedly low: {acc_wb}")
 
-    # Causal differentiable layer backward check
+    # Causal differentiable layer backward check (FP32 + BF16 autocast parity)
     layer = WoodburyCausalContextLayer(d_model=64, key_dim=16, ridge=0.25)
     x = torch.randn(2, 20, 64, requires_grad=True)
     y, aux_w = layer(x)
     _check(y.shape == x.shape and "woodbury_fw_norm" in aux_w, "WoodburyCausalContextLayer shape/aux error")
     y.pow(2).mean().backward()
     _check(x.grad is not None and torch.isfinite(x.grad).all().item(), "WoodburyCausalContextLayer grad failed")
+    x_bf = torch.randn(2, 32, 64, requires_grad=True)
+    with torch.amp.autocast("cpu", dtype=torch.bfloat16):
+        y_bf, _ = layer(x_bf)
+    _check(torch.isfinite(y_bf).all().item(), "WoodburyCausalContextLayer BF16 autocast non-finite")
+    y_bf.float().pow(2).mean().backward()
+    _check(x_bf.grad is not None and torch.isfinite(x_bf.grad).all().item(), "WoodburyCausalContextLayer BF16 grad failed")
 
     # H9 Multigrid exact adjointness <R x, y> == <x, P y> and R P = I
     mg = MultigridHierarchyHook(stride=2)

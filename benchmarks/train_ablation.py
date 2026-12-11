@@ -601,8 +601,8 @@ def run_h8_woodbury_scaling_benchmark(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Hone H1-H7 Controlled Ablation Ladder")
     parser.add_argument("--scale", choices=["scale0", "scale1"], default="scale0")
-    parser.add_argument("--only-suite", choices=["all", "lm", "algo_plus"], default="all",
-                        help="Run all suites, LM only, or Suite B + H7/H14b + H8 + Suite C (+ fixed H14a LM verification)")
+    parser.add_argument("--only-suite", choices=["all", "lm", "algo_plus", "h7_h8_c11"], default="all",
+                        help="Run all suites, LM only, algo_plus, or fast h7_h8_c11 completion (Hone-Full-BF16 + H8 + H7/H14b + Suite C)")
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument("--lm-steps", type=int, default=0, help="Override LM steps (0=scale default)")
     parser.add_argument("--algo-steps", type=int, default=0, help="Override Suite-B steps (0=scale default)")
@@ -661,57 +661,58 @@ def main() -> None:
         "suite_c_c11_cpu": {},
     }
 
-    # 1. Load Suite A LM dataset (needed for 'all', 'lm', and fixed-H14a verification inside 'algo_plus')
-    if use_synthetic_lm:
-        train_ds, val_ds = make_synthetic_lm_streams(
-            vocab_size=base_lm_cfg.vocab_size, seq_len=base_lm_cfg.max_seq_len, seed=args.seed
-        )
-        report["suite_a_lm"]["dataset_info"] = {
-            "dataset": "synthetic_scale0_markov_copy",
-            "vocab_size": base_lm_cfg.vocab_size,
-            "train_tokens": train_ds.n_tokens,
-            "val_tokens": val_ds.n_tokens,
-            "val_sha256": val_ds.sha256,
-        }
-    else:
-        train_ds, val_ds, ds_info = load_wikitext_bpe(
-            vocab_size=base_lm_cfg.vocab_size, seq_len=base_lm_cfg.max_seq_len
-        )
-        report["suite_a_lm"]["dataset_info"] = ds_info
-
-    val_batches = val_ds.iter_eval_batches(
-        batch_size=min(batch_size, 32), max_batches=32 if args.scale == "scale1" else 4, device=device
-    )
-
     quant_trained_model: Optional[nn.Module] = None
-    lm_arms_all = build_ablation_arms(base_lm_cfg, include_layer2=True, suite="lm")
-    if args.only_suite == "algo_plus":
-        # Verify fixed H14a JFB (with zeroth-order Neumann input bypass, m=2) on Suite A LM in ~75s!
-        lm_arms_run = [
-            ("Unlock-H14-ImplicitAdjoint-v2", "hone", base_lm_cfg.clone(quant_mode="none", implicit_adjoint=True, phantom_grad_steps=2)),
-        ]
-    else:
-        lm_arms_run = lm_arms_all
-
-    print(f"[Hone] Starting Suite A LM ({args.scale}, mode={args.only_suite}, device={device}, steps={lm_steps})", flush=True)
-    for arm_name, kind, cfg in lm_arms_run:
-        t_arm = time.perf_counter()
-        model, res = train_lm_arm(
-            arm_name, kind, cfg, train_ds, val_batches,
-            steps=lm_steps, batch_size=batch_size, lr=args.lr, device=device, use_amp=use_amp,
-        )
-        report["suite_a_lm"]["arms"].append(res)
-        print(
-            f"  [LM] {arm_name:29s} | params={res['total_params']:,} | flops={res['realized_non_emb_flops_per_tok']/1e6:5.1f}M "
-            f"| val_ppl={res['val_ppl']:8.3f} | K={res['val_mean_steps']:.2f} | vram={res['peak_cuda_mib']:.0f}M | {time.perf_counter()-t_arm:.1f}s",
-            flush=True,
-        )
-        if arm_name == "Hone-Full-Ternary":
-            quant_trained_model = model.cpu()
+    if args.only_suite != "h7_h8_c11":
+        # 1. Load Suite A LM dataset (needed for 'all', 'lm', and fixed-H14a verification inside 'algo_plus')
+        if use_synthetic_lm:
+            train_ds, val_ds = make_synthetic_lm_streams(
+                vocab_size=base_lm_cfg.vocab_size, seq_len=base_lm_cfg.max_seq_len, seed=args.seed
+            )
+            report["suite_a_lm"]["dataset_info"] = {
+                "dataset": "synthetic_scale0_markov_copy",
+                "vocab_size": base_lm_cfg.vocab_size,
+                "train_tokens": train_ds.n_tokens,
+                "val_tokens": val_ds.n_tokens,
+                "val_sha256": val_ds.sha256,
+            }
         else:
-            del model
-        if device.type == "cuda":
-            torch.cuda.empty_cache()
+            train_ds, val_ds, ds_info = load_wikitext_bpe(
+                vocab_size=base_lm_cfg.vocab_size, seq_len=base_lm_cfg.max_seq_len
+            )
+            report["suite_a_lm"]["dataset_info"] = ds_info
+
+        val_batches = val_ds.iter_eval_batches(
+            batch_size=min(batch_size, 32), max_batches=32 if args.scale == "scale1" else 4, device=device
+        )
+
+        lm_arms_all = build_ablation_arms(base_lm_cfg, include_layer2=True, suite="lm")
+        if args.only_suite == "algo_plus":
+            # Verify fixed H14a JFB (with zeroth-order Neumann input bypass, m=2) on Suite A LM in ~75s!
+            lm_arms_run = [
+                ("Unlock-H14-ImplicitAdjoint-v2", "hone", base_lm_cfg.clone(quant_mode="none", implicit_adjoint=True, phantom_grad_steps=2)),
+            ]
+        else:
+            lm_arms_run = lm_arms_all
+
+        print(f"[Hone] Starting Suite A LM ({args.scale}, mode={args.only_suite}, device={device}, steps={lm_steps})", flush=True)
+        for arm_name, kind, cfg in lm_arms_run:
+            t_arm = time.perf_counter()
+            model, res = train_lm_arm(
+                arm_name, kind, cfg, train_ds, val_batches,
+                steps=lm_steps, batch_size=batch_size, lr=args.lr, device=device, use_amp=use_amp,
+            )
+            report["suite_a_lm"]["arms"].append(res)
+            print(
+                f"  [LM] {arm_name:29s} | params={res['total_params']:,} | flops={res['realized_non_emb_flops_per_tok']/1e6:5.1f}M "
+                f"| val_ppl={res['val_ppl']:8.3f} | K={res['val_mean_steps']:.2f} | vram={res['peak_cuda_mib']:.0f}M | {time.perf_counter()-t_arm:.1f}s",
+                flush=True,
+            )
+            if arm_name == "Hone-Full-Ternary":
+                quant_trained_model = model.cpu()
+            else:
+                del model
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
 
     if args.only_suite == "lm":
         out_path = Path(args.out_json)
@@ -724,11 +725,17 @@ def main() -> None:
 
     # 2. Suite B Algorithmic Multi-Step Reasoning & Associative Memory
     algo_bs = batch_size * 2 if args.scale == "scale1" else batch_size
-    print(f"[Hone] Starting Suite B Algorithmic ({args.scale}, steps={algo_steps}, bs={algo_bs})", flush=True)
+    print(f"[Hone] Starting Suite B Algorithmic ({args.scale}, mode={args.only_suite}, steps={algo_steps}, bs={algo_bs})", flush=True)
     gen = AlgorithmicMultiTaskGenerator(seq_len=base_algo_cfg.max_seq_len, kb_seed=1337)
     anchor_model_for_h7: Optional[nn.Module] = None
 
-    for arm_name, kind, cfg in build_ablation_arms(base_algo_cfg, include_layer2=True, suite="algo"):
+    algo_arms_all = build_ablation_arms(base_algo_cfg, include_layer2=True, suite="algo")
+    if args.only_suite == "h7_h8_c11":
+        algo_arms_run = [a for a in algo_arms_all if a[0] in ("Hone-Full-BF16", "Unlock-H8-WoodburyCtx")]
+    else:
+        algo_arms_run = algo_arms_all
+
+    for arm_name, kind, cfg in algo_arms_run:
         if arm_name == "Unlock-H14-ImplicitAdjoint":
             cfg = cfg.clone(phantom_grad_steps=2)
         t_arm = time.perf_counter()
@@ -770,7 +777,13 @@ def main() -> None:
                 f"| verified={mres['h14_patch_verified']} | leak={mres['h14_patch_max_leakage']:.4f}",
                 flush=True,
             )
-        del anchor_model_for_h7
+        if quant_trained_model is None:
+            quant_trained_model = anchor_model_for_h7.cpu()
+            for mod in quant_trained_model.modules():
+                if hasattr(mod, "quant_mode") and getattr(mod, "quant_mode") == "none":
+                    mod.quant_mode = "ternary"
+        else:
+            del anchor_model_for_h7
         if device.type == "cuda":
             torch.cuda.empty_cache()
 

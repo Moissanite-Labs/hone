@@ -252,22 +252,23 @@ class WoodburyContextCompiler(nn.Module):
         device = k.device
 
         # Initialize P_0 = (1/lambda) I_{dk}, M_0 = 0
-        P = (1.0 / self.ridge) * torch.eye(dk, device=device, dtype=work_dtype).unsqueeze(0).expand(B, dk, dk).clone()
-        M = torch.zeros((B, dv, dk), device=device, dtype=work_dtype)
+        with torch.amp.autocast(device_type=device.type, enabled=False):
+            P = (1.0 / self.ridge) * torch.eye(dk, device=device, dtype=work_dtype).unsqueeze(0).expand(B, dk, dk).clone()
+            M = torch.zeros((B, dv, dk), device=device, dtype=work_dtype)
 
-        for start in range(0, L, max(1, chunk_size)):
-            kb = k[:, start : start + chunk_size, :]   # [B, r, dk]
-            vb = v[:, start : start + chunk_size, :]   # [B, r, dv]
-            r = kb.shape[1]
-            # Woodbury identity: P_new = P - P K_b^T (I_r + K_b P K_b^T)^{-1} K_b P
-            pk_t = torch.matmul(P, kb.transpose(-1, -2))                      # [B, dk, r]
-            cap = torch.eye(r, device=device, dtype=work_dtype).unsqueeze(0) + torch.matmul(kb, pk_t)  # [B, r, r]
-            kp = torch.matmul(kb, P)                                          # [B, r, dk]
-            gain = torch.linalg.solve(cap, kp)                                # [B, r, dk]
-            P = P - torch.matmul(pk_t, gain)
-            M = M + torch.matmul(vb.transpose(-1, -2), kb)                    # [B, dv, dk]
+            for start in range(0, L, max(1, chunk_size)):
+                kb = k[:, start : start + chunk_size, :]   # [B, r, dk]
+                vb = v[:, start : start + chunk_size, :]   # [B, r, dv]
+                r = kb.shape[1]
+                # Woodbury identity: P_new = P - P K_b^T (I_r + K_b P K_b^T)^{-1} K_b P
+                pk_t = torch.matmul(P, kb.transpose(-1, -2))                      # [B, dk, r]
+                cap = torch.eye(r, device=device, dtype=work_dtype).unsqueeze(0) + torch.matmul(kb, pk_t)  # [B, r, r]
+                kp = torch.matmul(kb, P)                                          # [B, r, dk]
+                gain = torch.linalg.solve(cap, kp)                                # [B, r, dk]
+                P = P - torch.matmul(pk_t, gain)
+                M = M + torch.matmul(vb.transpose(-1, -2), kb)                    # [B, dv, dk]
 
-        delta_t = torch.matmul(M, P)
+            delta_t = torch.matmul(M, P)
         return delta_t.to(orig_dtype)
 
     def query(self, delta_t: torch.Tensor, q: torch.Tensor) -> torch.Tensor:
@@ -367,47 +368,47 @@ class WoodburyCausalContextLayer(nn.Module):
         v = self.wv(h).float()                                         # [B, T, dk]
         q = F.normalize(self.wq(h).float(), p=2, dim=-1, eps=self.eps)  # [B, T, dk]
 
-        # Exact streaming Sherman-Morrison Woodbury state S_t = sum_{j<t} (v_j - S_j k_j) k_j^T / (lambda + k_j^T P_j k_j)
-        # Implemented via exact causal delta-rule / Woodbury update in constant [B, dk, dk] state!
-        # Using chunked causal blocks of size C=16 keeps Python loop short (T/16 iterations) AND exact!
+        # Exact streaming Sherman-Morrison Woodbury state in strict FP32 (disabled autocast
+        # so BF16/FP16 AMP never downcasts matmul operands before torch.linalg.solve!).
         chunk = 16 if T >= 32 else max(1, T // 4)
         dk = self.key_dim
         device = x.device
-        P = (1.0 / self.ridge) * torch.eye(dk, device=device, dtype=torch.float32).unsqueeze(0).expand(B, dk, dk).clone()
-        M = torch.zeros((B, dk, dk), device=device, dtype=torch.float32)  # V^T K
-        outs = []
+        with torch.amp.autocast(device_type=device.type, enabled=False):
+            P = (1.0 / self.ridge) * torch.eye(dk, device=device, dtype=torch.float32).unsqueeze(0).expand(B, dk, dk).clone()
+            M = torch.zeros((B, dk, dk), device=device, dtype=torch.float32)  # V^T K
+            outs = []
 
-        for s0 in range(0, T, chunk):
-            s1 = min(T, s0 + chunk)
-            qb = q[:, s0:s1, :]   # [B, c, dk]
-            kb = k[:, s0:s1, :]   # [B, c, dk]
-            vb = v[:, s0:s1, :]   # [B, c, dk]
-            c = s1 - s0
+            for s0 in range(0, T, chunk):
+                s1 = min(T, s0 + chunk)
+                qb = q[:, s0:s1, :]   # [B, c, dk]
+                kb = k[:, s0:s1, :]   # [B, c, dk]
+                vb = v[:, s0:s1, :]   # [B, c, dk]
+                c = s1 - s0
 
-            # 1. Query compiled fast-weight operator Delta T_prev = M @ P from all prior chunks in O(dk^2)
-            delta_t_prev = torch.matmul(M, P)                           # [B, dk, dk]
-            out_prev = torch.matmul(qb, delta_t_prev.transpose(-1, -2)) # [B, c, dk]
+                # 1. Query compiled fast-weight operator Delta T_prev = M @ P from all prior chunks in O(dk^2)
+                delta_t_prev = torch.matmul(M, P)                           # [B, dk, dk]
+                out_prev = torch.matmul(qb, delta_t_prev.transpose(-1, -2)) # [B, c, dk]
 
-            # 2. Intra-chunk strictly causal ridge readout (tiny c x c, c <= 16)
-            if c > 1:
-                sim_in = torch.matmul(qb, kb.transpose(-1, -2))         # [B, c, c]
-                causal_mask = torch.tril(torch.ones((c, c), device=device, dtype=torch.float32), diagonal=-1)
-                out_in = torch.matmul(sim_in * causal_mask.unsqueeze(0), vb) / (1.0 + self.ridge)
-                out_b = out_prev + out_in
-            else:
-                out_b = out_prev
-            outs.append(out_b)
+                # 2. Intra-chunk strictly causal ridge readout (tiny c x c, c <= 16)
+                if c > 1:
+                    sim_in = torch.matmul(qb, kb.transpose(-1, -2))         # [B, c, c]
+                    causal_mask = torch.tril(torch.ones((c, c), device=device, dtype=torch.float32), diagonal=-1)
+                    out_in = torch.matmul(sim_in * causal_mask.unsqueeze(0), vb) / (1.0 + self.ridge)
+                    out_b = out_prev + out_in
+                else:
+                    out_b = out_prev
+                outs.append(out_b)
 
-            # 3. Exact rank-c Woodbury update to P and M for subsequent chunks
-            pk_t = torch.matmul(P, kb.transpose(-1, -2))                # [B, dk, c]
-            cap = torch.eye(c, device=device, dtype=torch.float32).unsqueeze(0) + torch.matmul(kb, pk_t)
-            kp = torch.matmul(kb, P)                                    # [B, c, dk]
-            gain = torch.linalg.solve(cap, kp)                          # [B, c, dk]
-            P = P - torch.matmul(pk_t, gain)
-            M = M + torch.matmul(vb.transpose(-1, -2), kb)
+                # 3. Exact rank-c Woodbury update to P and M for subsequent chunks
+                pk_t = torch.matmul(P, kb.transpose(-1, -2))                # [B, dk, c]
+                cap = torch.eye(c, device=device, dtype=torch.float32).unsqueeze(0) + torch.matmul(kb, pk_t)
+                kp = torch.matmul(kb, P)                                    # [B, c, dk]
+                gain = torch.linalg.solve(cap, kp)                          # [B, c, dk]
+                P = P - torch.matmul(pk_t, gain)
+                M = M + torch.matmul(vb.transpose(-1, -2), kb)
 
-        out_cat = torch.cat(outs, dim=1)                                # [B, T, dk]
+            out_cat = torch.cat(outs, dim=1)                                # [B, T, dk]
+            with torch.no_grad():
+                fw_norm = torch.linalg.matrix_norm(torch.matmul(M, P)).mean()
         delta = (self.wo(out_cat.to(orig_dtype)).float() * self.res_gate.float()).to(orig_dtype)
-        with torch.no_grad():
-            fw_norm = torch.linalg.matrix_norm(torch.matmul(M, P)).mean()
         return delta, {"woodbury_fw_norm": fw_norm}
