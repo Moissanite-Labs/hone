@@ -8,19 +8,20 @@ Hone follows a **gate-driven scaling discipline**: no mechanism graduates to lar
 
 | Stage | Parameter / Compute Scope | Primary Objective | Exit & Promotion Gate |
 | :--- | :--- | :--- | :--- |
-| **Scale-0** | CPU-only (`0` GPU hours) | Machine-checked Lean `4.36.0` invariants (`H1–H14`), exact-$\mathbb{Q}/\mathbb{Z}$ numerical reference oracles, and C11 AVX2/NEON kernel unit verification. | `68/68` literal-`[]`-axiom Lean theorems (`leanchecker --fresh RC=0`) + bit-exact C11-vs-oracle parity (`COMPLETE` for Lean core). |
+| **Scale-0** | CPU-only (`0` GPU hours) | Machine-checked Lean `4.36.0` invariants (`H1–H23` + Layer-6 Stop Sign), exact-$\mathbb{Q}/\mathbb{Z}$ numerical reference oracles, and C11 AVX2/NEON kernel unit verification. | `103/103` literal-`[]`-axiom Lean theorems (`leanchecker --fresh RC=0`) + bit-exact C11-vs-oracle parity (`COMPLETE` for Lean core). |
 | **Scale-1** | `15M–30M` active params (`~1B–3B` tokens/run, $S \ge 5$ seeds) | Controlled ablation ladder testing **`H1–H14`** individually against matched baselines & mechanism nulls, followed by pairwise destructive-interference seam audits. | Each surviving mechanism clears its pre-committed `Gate H*` at $p_{\mathrm{Holm}} < 0.05$; failed mechanisms are publicly logged and dropped. |
 | **Scale-2** | `125M–350M` active params (`~20B–50B` tokens, $S \ge 3$ seeds) | Full-stack **`Hone-0`** combining only Scale-1 survivors, end-to-end training with `O(1)` implicit adjoints, and live laptop-CPU SRAM latency & energy benchmarking. | Beats iso-param and iso-FLOP dense RMSNorm/RoPE/SwiGLU/GQA Transformer on held-out reasoning, tok/s, active DRAM bytes/tok, and J/tok. |
 | **Scale-3** | Open-weight releases + standalone C11 edge runtime | Public weights, zero-dependency C11 AVX2/NEON runtime, reproducible benchmark suite, and peer-to-peer proof-carrying operator patch registry. | Reproducible third-party verification on commodity laptops & edge SoCs with full hardware energy telemetry and open licences. |
+| **Scale-4 (Horizon)** | Gated strictly behind Scale-2 survival | Controlled probes of Layers 3–5 (**`H15–H23`**: mixed-curvature bundles, set-valued refinement, Pareto conditioning, active bisection, analog/digital split, reflexive basis fold, Blackwell sufficiency, co-evolving codebooks, reversible bit-erasure telemetry). | Clears `Gate H15–H23` against matched nulls before any bespoke hardware or full-scale integration; peeling stops at Layer 6 (`0` primitives). |
 
 ---
 
 ## Scale-0: Formal Core and Exact-Arithmetic Oracles (`0` GPU Hours)
 
-**Status:** Lean `4.36.0` formal core complete (`68/68` theorems, literal `[]` axioms, `leanchecker --fresh RC=0`).
+**Status:** Lean `4.36.0` formal core complete (`103/103` theorems covering `H1–H23` + Layer-6 Stop Sign, literal `[]` axioms, `leanchecker --fresh RC=0`).
 
 1. **Formal Structural Core (`lean/HoneCore/`):**
-   - Certify radial gauge invariance, linear-RoPE key-bias split, Banach halting envelope, unit-mean failure reweighting, Wishart-regularised pullback positive-definiteness, spherical Voronoi / ternary add-sub equivalence, Woodbury rank-1 compilation & reversibility, Galerkin multigrid energy conservation, quotient empirical-risk invariance, rational Cayley/Householder $SO(2)/O(2)$ exactness, delta-sparse linearity, proximal composed contraction, and fixed-point sensitivity / orthogonal patch additivity.
+   - Certify all Layer-1 (`H1–H7`), Layer-2 (`H8–H14`), and Layers 3–6 (`H15–H23` + Layer-6 Stop Sign) exact algebraic and geometric invariants (`BedrockHorizon.lean` adds 35 literal-`[]`-axiom certificates covering Lorentz hyperbolic boosts, symplectic 2-form preservation, set-valued contraction, primal-dual Pareto comparative statics, $2^n$ active bisection, cascaded MZI unitaries & digital non-amplification, bidirectional Cayley basis folds & Wall-1 Levin budget, Blackwell decision-risk invariance, dyadic codebook MDL/roundtrip, Landauer reversible zero-erasure vs strictly positive collapse energy, and the Layer-6 stop predicate).
 2. **Exact-$\mathbb{Z}/\mathbb{Q}$ Reference Harness & C11 Micro-Kernels:**
    - Validate packed ternary/Voronoi AVX2 and NEON LUT kernels bit-for-bit against exact integer arithmetic before touching neural checkpoints.
    - Verify Woodbury rank-$r$ compilation/unloading and Cayley/Householder butterfly sweeps in float64/exact-rational test suites (`max error < 1e-12`).

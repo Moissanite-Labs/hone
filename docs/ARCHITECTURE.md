@@ -181,9 +181,60 @@ Two patches whose subspaces are mutually orthogonal compose additively without r
 
 ---
 
-## 4. Reference Verification & Code Layout
+## 4. Deep Horizon & Physical Bedrock Blueprint (Layers 3–6, `H15–H23`)
 
-- `lean/HoneCore/`: Pure-`Init` Lean `4.36.0` structural proofs covering all 14 pillars (`68/68` theorems, literal `[]` axioms, `leanchecker --fresh RC=0`).
-- `docs/PREREGISTRATION.md`: Sealed falsifiable hypotheses `H1–H14`, matched controls, null baselines, and pre-committed kill gates.
-- `docs/COMPUTE_ROADMAP.md`: Phased execution plan from Scale-0 formal verification through Scale-3 open weights and C11 edge runtime.
+Layers 1 and 2 (`P1–P14`) form the immediate Scale-1/Scale-2 engineering contract. Turning the same interrogation recursively onto Layer 2 exposes four deeper strata—ending cleanly at Layer 6 where engineering hits proved physical and mathematical limits.
+
+### 4.1 Layer 3: Geometry, Distributional State, Runtime Frontiers & Physical Substrates (`H15–H19`)
+
+1. **Dynamic-Rank Mixed-Curvature Fibre Bundles (`H15`):** Replace fixed ambient $\mathbb{R}^D$ with an on-demand product bundle $\mathcal{F}_t = \mathbb{H}^{k_t} \times S^{m_t} \times \mathcal{S}_{\mathrm{symp}}^{2r_t} \times \mathcal{D}_t$ ($d_{\mathrm{active}}(t) \le D$), matching hyperbolic boosts to tree hierarchies, $S^{m_t}$ Cayley rotations to angular/quotient features, and symplectic area-preserving updates to conservative trajectories.
+2. **Set-Valued Multi-Modal Refinement (`H16`):** Carry a compact feasible ensemble $\mathcal{U}_k = \{x_k^{(1)}, \dots, x_k^{(m)}\}$ rather than forcing premature point collapse. Negative-curvature instability splits modes while conserving barycentre, and incoming constraints contract geometric uncertainty volume monotonically ($\mathcal{U}_{k+1} \subseteq \mathcal{U}_k \implies \operatorname{Vol}(\mathcal{U}_{k+1}) \le \operatorname{Vol}(\mathcal{U}_k)$).
+3. **Runtime Pareto-Front Conditioning (`H17`):** Condition $T_\theta$ on live primal-dual prices $(\beta_{\mathrm{compute}}, \beta_{\mathrm{bits}}, \beta_{\mathrm{risk}})$ so one compact checkpoint sweeps the full accuracy–energy–rigour frontier with guaranteed monotone comparative statics ($\beta'_i > \beta_i \implies C_i^*(\beta') \le C_i^*(\beta)$).
+4. **Closed-Loop Active Experimental Refinement (`H18`):** When $\operatorname{Vol}(\mathcal{U}_k)$ stays above threshold, emit an information-gain probe (verifier query, unit test, symbolic substitution) bisecting the surviving feasible set ($2^n \operatorname{Vol}(\mathcal{U}_n) \le \operatorname{Vol}(\mathcal{U}_0)$), replacing passive $O(1/\varepsilon^2)$ sampling with $O(\log(1/\varepsilon))$ active queries.
+5. **Thermodynamics-Native Analog / Digital Split (`H19`):** Split execution along the exact boundary already created by `H11` and `H13`:
+
+```text
+  Analog / Photonic MZI / Stochastic Substrate           Crisp Digital CMOS Logic
++----------------------------------------------+      +------------------------------+
+| Soft Unitary Butterfly Mixing T_θ (H11)      |      | Exact Constraint Projector   |
+|  - Cascaded 2x2 unitary interferometers      | ---> |   Π_C (syntax/types/algebra) |
+|  - Zero digital multipliers; norm-conserving | <--- |  - Non-expansive error cap:  |
+|  - Reversible, low-dissipation state flow    |      |    ||Π_C(x+e)-Π_C(x)||<=||e|||
++----------------------------------------------+      +------------------------------+
+```
+
+### 4.2 Layer 4: Reflexive Basis, Blackwell Sufficiency & Co-Evolving Codebooks (`H20–H22`)
+
+1. **Stall-Triggered Reflexive Basis Discovery (`H20`):** When contraction ratio $\rho_k = \|x_{k+1} - x_k\| / \|x_k\| \to 1$, trigger a bounded Levin-ordered search over isometric/quotient basis folds $\phi \in \Phi_B$ inside the loop, restoring convergence without breaking Banach guarantees or violating uncomputability.
+2. **Decision-Quotient / Blackwell-Sufficient Compression (`H21`):** Discard sensory nuisance entropy at the boundary by compressing $X \mapsto S(X)$ strictly sufficient for downstream decision/verifier risk ($\ell(x, a) = \tilde{\ell}(S(x), a)$), avoiding wasted refinement bandwidth on irrelevant surface reconstruction.
+3. **Dyadic Co-Evolving Operator / Concept Codebooks (`H22`):** Incrementally promote local recurring structures into macro symbols strictly under an MDL gate ($C_{\mathrm{dict}} < m \cdot \Delta_{\mathrm{bits}}$) with exact lossless roundtrip expandability ($\mathrm{expand}(\mathrm{compress}(x)) = x$).
+
+### 4.3 Layer 5: Landauer-Optimal Reversible Refinement (`H23`) & Four Bedrock Walls
+
+Bijective unitary mixing stages erase `0` bits and carry a `0 J` Landauer floor; physical dissipation ($E \ge (k_B T \ln 2) \sum_k b_{\mathrm{collapsed}, k}$) occurs strictly at irreversible uncertainty-collapse events (`H16`, `H13`, halting). Hone measures physical efficiency in **`J / bit collapsed`** rather than raw FLOP/W on redundant irreversible work.
+
+Further peeling collides with four proved walls:
+1. **Kolmogorov Uncomputability & Rice's Theorem** → bounds `H20` to finite Levin search.
+2. **Shannon Rate-Distortion & No-Free-Lunch Floor** → bounds `H21` at $R(D)$.
+3. **Second Law of Thermodynamics / Landauer Limit ($k_B T \ln 2$)** → bounds `H23`.
+4. **Gödel / Lawvere Self-Reference Wall** → preserves an external verifier/world cut.
+
+### 4.4 Layer 6: Diminishing-Returns Stop Sign
+
+| Layer | Hypotheses | New Buildable Primitives | Limit Encountered | Status |
+| :---: | :---: | :---: | :--- | :--- |
+| **1** | `H1–H7` | `7` | Bandwidth, radial gauge, uniform depth | Scale-1/2 Core |
+| **2** | `H8–H14` | `7` | $O(T^2), O(N^2), O(d^2), O(L)$, open-loop tools | Scale-1/2 Core |
+| **3** | `H15–H19` | `5` | Fixed curvature, point state, passive I/O, CMOS | Horizon (Scale-3/4) |
+| **4** | `H20–H22` | `3` | Basis stall, nuisance entropy, static codec | Horizon (Scale-4) |
+| **5** | `H23` + 4 Walls | `1` | Landauer, Rice/Kolmogorov, Shannon $R(D)$, Gödel/Lawvere | Physical Floor |
+| **6** | `None` | `0` | Tautology / unfalsifiable metaphysics | **STOP** |
+
+---
+
+## 5. Reference Verification & Code Layout
+
+- `lean/HoneCore/`: Pure-`Init` Lean `4.36.0` structural proofs covering all 23 hypotheses (`H1–H23`) plus the Layer-6 Stop Sign (`103/103` theorems, literal `[]` axioms, `leanchecker --fresh RC=0`).
+- `docs/PREREGISTRATION.md`: Sealed falsifiable hypotheses `H1–H14` + dated Addendum A (`H15–H23`, 4 Bedrock Walls, Layer-6 Stop Sign), matched controls, null baselines, and pre-committed kill gates.
+- `docs/COMPUTE_ROADMAP.md`: Phased execution plan from Scale-0 formal verification through Scale-3 open weights and Scale-4 deep-horizon probes.
 - Engine reference implementation, ablation harnesses, and C11 SIMD kernels are developed in paired pull requests tested directly against this specification.

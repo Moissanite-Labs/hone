@@ -225,3 +225,154 @@ Before training a single neural parameter, the algebraic foundations of all four
 1. This file is hashed via SHA-256 and logged prior to executing Scale-1 or Scale-2 neural training runs.
 2. Any post-sealing modification to `H1–H14`, kill gates, or matched nulls must be appended as a dated **Addendum** preserving the original text verbatim, never silently overwritten.
 3. Both **promoted wins** and **falsified / killed mechanisms** will be published openly alongside exact reproduction scripts, random seeds, and hardware telemetry in `Moissanite-Labs/hone`.
+
+---
+
+## Addendum A (2026-12-11): Deep Horizon & Physical Bedrock (Layers 3–6, `H15–H23`, Four Hard Walls, and Diminishing-Returns Stop Sign)
+
+**Pre-Addendum Sealed Digest (`H1–H14`, Sections 1–7 verbatim above):**  
+`sha256: 9c006412158d58d0b05be96062cd007c85626c25ac2d5c96cd1e267e650d4c41`
+
+Applying the same retrodictive interrogation recursively—asking *why* Layer 2 itself retained hidden assumptions, then questioning Layer 3, then Layer 4, until the question collides with fundamental mathematical and physical limits—extends Hone from `H1–H14` to **`H1–H23` across six strata**. Sections 1–7 remain untouched and remain the immediate execution contract for Scale-1 (`15M–30M`) and Scale-2 (`125M–350M`); Layers 3–5 below define the deep horizon pre-registered before any exploration begins, while Layer 6 marks the exact diminishing-returns stop sign.
+
+---
+
+### A.1 Layer 3 — Questioning Layer 2 (`P15–P19` / `H15–H19`)
+
+Layer 2 removed the dominant asymptotic ceilings ($O(T^2)$, $O(N^2)$, $O(d^2)$, $O(L)$), yet still inherited five structural assumptions: a fixed-width single-curvature ambient space $\mathbb{R}^d$ (or $S^{d-1}$ alone), convergence to a single point $x^*$, a frozen training-time accuracy-energy trade-off, passive one-shot observation of inputs, and uniform digital CMOS execution for both smooth mixing and crisp constraint enforcement.
+
+#### P15. Dynamic-Rank Mixed-Curvature Fibre Bundles
+Hierarchies (trees, ASTs, proofs) suffer exponential distortion in flat or positively curved spaces; periodic/angular structures belong on $S^m$; conservative phase dynamics belong on symplectic spaces; exact finite choices belong on discrete fibres. Rather than forcing every input through a fixed-dimension ambient space $\mathbb{R}^D$, Hone allocates active rank dynamically across a mixed-curvature product bundle:
+
+$$\mathcal{F}_t = \mathbb{H}^{k_t} \times S^{m_t} \times \mathcal{S}_{\mathrm{symp}}^{2r_t} \times \mathcal{D}_t, \qquad d_{\mathrm{active}}(t) = k_t + m_t + 2 r_t + |\mathcal{D}_t| \le D.$$
+
+Each fibre carries its own exact algebraic structure—Lorentz boosts preserving $Q(x, y) = x^2 - y^2$ on $\mathbb{H}^k$, Cayley rotations preserving $\|x\|_2^2$ on $S^m$, and area-preserving shears/rotations preserving $\omega((x_1, p_1), (x_2, p_2)) = x_1 p_2 - p_1 x_2$ on $\mathcal{S}_{\mathrm{symp}}^{2r}$—while unallocated capacity $D - d_{\mathrm{active}}(t)$ stays idle.
+
+#### P16. Set-Valued / Multi-Modal Distributional Refinement
+Forcing a refinement loop to collapse onto a single fixed point $x^*$ destroys genuine ambiguity (under-specified prompts, multiple valid proof branches, competing diagnoses) and manufactures overconfident hallucinations. Hone replaces point trajectories with a compact set-valued / multi-modal ensemble $\mathcal{U}_k = \{x_k^{(1)}, \dots, x_k^{(m)}\}$ (or feasible polytope) that splits along negative-curvature directions when ambiguity is detected and contracts geometrically as constraints arrive:
+
+$$\mathcal{U}_{k+1} = \Pi_{\mathcal{C}}\!\left(T_\theta(\mathcal{U}_k, c)\right), \qquad \mathcal{U}_{k+1} \subseteq \mathcal{U}_k \implies \operatorname{Vol}(\mathcal{U}_{k+1}) \le \operatorname{Vol}(\mathcal{U}_k).$$
+
+Symmetric mode splitting preserves the barycentre ($c \mapsto \{c + \delta, c - \delta\}$) while surfacing explicit geometric uncertainty volume $\operatorname{Vol}(\mathcal{U}_k)$ rather than a post-hoc softmax scalar.
+
+#### P17. Runtime Pareto-Front Conditioning
+Training separate checkpoints for fast/draft, balanced, and high-rigour modes fragments storage and throws away shared structure. Hone conditions $T_\theta$ directly on a live primal-dual resource price vector $\boldsymbol{\beta} = (\beta_{\mathrm{compute}}, \beta_{\mathrm{bits}}, \beta_{\mathrm{risk}}) \in \mathbb{R}_{\ge 0}^3$:
+
+$$x^*(\boldsymbol{\beta}) = \arg\min_{x} \Big[\,\ell(x) + \beta_{\mathrm{compute}} C_{\mathrm{comp}}(x) + \beta_{\mathrm{bits}} C_{\mathrm{bits}}(x) + \beta_{\mathrm{risk}} C_{\mathrm{risk}}(x)\,\Big].$$
+
+By exact primal-dual revealed-preference monotonicity, raising any price $\beta'_i > \beta_i$ guarantees non-increasing optimal resource expenditure $C_i(x^*(\boldsymbol{\beta}')) \le C_i(x^*(\boldsymbol{\beta}))$, allowing a single compact checkpoint to sweep the entire accuracy–energy–rigour Pareto frontier on demand.
+
+#### P18. Closed-Loop Active Experimental Refinement
+Passive inference takes a fixed context and tries to squeeze precision from static correlations, requiring $O(1/\varepsilon^2)$ passive samples to resolve ambiguous hypotheses. When uncertainty volume $\operatorname{Vol}(\mathcal{U}_k)$ remains above threshold, Hone emits a targeted information-gain query—a deterministic verifier check, unit test, symbolic substitution, or counterfactual probe—selected to bisect the surviving feasible set:
+
+$$2\,\operatorname{Vol}(\mathcal{U}_{k+1}) \le \operatorname{Vol}(\mathcal{U}_k) \implies 2^n \operatorname{Vol}(\mathcal{U}_n) \le \operatorname{Vol}(\mathcal{U}_0).$$
+
+Active bisection contracts hypothesis uncertainty in $O(\log(1/\varepsilon))$ probes instead of passive $O(1/\varepsilon^2)$ sampling.
+
+#### P19. Thermodynamics-Native Analog / Digital Split
+General-purpose digital CMOS spends most of its energy toggling 32-bit/16-bit floating-point logic gates to approximate smooth linear mixing, while exact constraint checks need crisp discrete logic. Because Hone's refinement operator already separates unitary $O(d \log d)$ butterfly mixing (`P11`) from non-expansive exact projection $\Pi_{\mathcal{C}}$ (`P13`), it maps cleanly onto a **heterogeneous physical split**:
+- **Soft unitary mixing $T_\theta$:** executed on in-memory crossbar, stochastic-bit, or passive photonic Mach–Zehnder interferometer (MZI) butterfly meshes whose cascaded $2 \times 2$ unitary stages conserve norm physically without digital multipliers.
+- **Exact constraint projection $\Pi_{\mathcal{C}}$:** executed strictly on crisp, low-area digital logic, where non-expansiveness guarantees that analog noise perturbations are never amplified across the projection boundary ($\|\Pi_{\mathcal{C}}(x + e) - \Pi_{\mathcal{C}}(x)\| \le \|e\|$).
+
+---
+
+### A.2 Layer 4 — Questioning Layer 3 (`P20–P22` / `H20–H22`)
+
+Layer 3 still assumes that the coordinate basis of $T_\theta$ is fixed once trained, that sensory inputs must be reconstructed in full before reasoning, and that the discrete concept vocabulary $(E_{\mathrm{in}}, D_{\mathrm{out}})$ is frozen for life.
+
+#### P20. Stall-Triggered Reflexive Basis / Symmetry Discovery
+When an iterative refinement trajectory encounters a problem misaligned with its trained basis, residual contraction stalls ($\rho_k = \|x_{k+1} - x_k\| / \|x_k\| \to 1$, violating target ratio $p/q < 1$). Instead of wasting iterations grinding against a poorly aligned coordinate frame, Hone treats contraction stall as an explicit trigger to search a bounded Levin-ordered family of orthogonal/quotient basis folds $\phi \in \Phi_B$ inside the loop:
+
+$$x'_{k} = \phi(x_k), \qquad \tilde{T}_\theta = \phi \circ T_\theta \circ \phi^{-1}, \qquad \sum_{\phi \text{ tried}} \mathrm{cost}(\phi) \le B_{\mathrm{Levin}}.$$
+
+When $\phi$ is isometric (e.g., Cayley/Householder conjugation), contraction in the transformed basis transfers identically back to the original metric, while the strict Levin budget $B_{\mathrm{Levin}}$ ensures deterministic termination without colliding with uncomputability (Wall 1).
+
+#### P21. Decision-Quotient / Blackwell-Sufficient Compression
+Conventional models spend enormous bandwidth reconstructing nuisance sensory details (pixels, formatting trivia, irrelevant lexical surface) that have zero effect on downstream decisions or verifier outcomes. Hone applies **Blackwell-sufficient compression** directly at the sensory boundary: replace raw observation $X$ with a minimal sufficient statistic $S(X)$ for the downstream decision/verifier loss $\ell(x, a) = \tilde{\ell}(S(x), a)$:
+
+$$I\!\left(S(X);\, A^*\right) = I\!\left(X;\, A^*\right), \qquad H\!\left(S(X)\right) \ll H\!\left(X\right).$$
+
+Exact sufficiency guarantees zero decision-risk penalty relative to raw $X$, while discarding all nuisance reconstruction entropy before refinement begins.
+
+#### P22. Dyadic Co-Evolving Operator / Concept Codebooks
+A static BPE tokeniser trained years before deployment wastes bits re-encoding recurring project-specific abstractions, algebraic lemmas, and local user idioms. Hone treats the codec $(E_{\mathrm{in}}, D_{\mathrm{out}})$ as an incremental, **losslessly expandable dyadic concept codebook** co-evolving with the user and environment: a new macro/operator symbol of dictionary cost $C_{\mathrm{dict}}$ is promoted if and only if its recurring bit savings across $m$ instances strictly beat dictionary overhead ($C_{\mathrm{dict}} < m \cdot \Delta_{\mathrm{bits}}$), with exact left-inverse expansion ($\mathrm{expand}(\mathrm{compress}(x)) = x$) preserving compatibility across peers.
+
+---
+
+### A.3 Layer 5 — Physical Bedrock (`P23` / `H23`) and the Four Hard Walls
+
+Layer 4 still assumes that internal refinement steps may erase intermediate bits freely at the thermodynamic cost of irreversible CMOS switching (`~10^{11}\, k_B T \ln 2` per bit in 2026 accelerators).
+
+#### P23. Landauer-Optimal Reversible Refinement
+Every bijective orthogonal mixing stage (`P11` / `P19`) is information-theoretically reversible: distinct input states never collide ($f(x_1) = f(x_2) \implies x_1 = x_2$), erasing strictly `0` bits and carrying a Landauer thermodynamic floor of `0 J`. Irreversible energy dissipation is physically required *only* when uncertainty is collapsed—merging branches in `H16`, projecting infeasible trajectories onto $\mathcal{C}$ in `H13`, or committing to a halting decision:
+
+$$E_{\mathrm{step}} \ge k_B T \ln 2 \cdot \Delta H_{\mathrm{erased}}, \qquad E_{\mathrm{trajectory}} \ge (k_B T \ln 2) \sum_{k=1}^K b_{\mathrm{collapsed}, k}.$$
+
+Hone introduces **`J / bit of uncertainty irreversibly collapsed`** as its physical efficiency metric, tracking the gap between real hardware and the thermodynamic floor rather than optimising floating-point operations per watt on redundant irreversible work.
+
+#### The Four Hard Physical and Mathematical Bedrock Walls
+Peeling beyond Layer 5 does not uncover another hidden engineering shortcut; it collides directly with four proved limits that bound *any* intelligence, biological or silicon:
+
+1. **Wall 1 — Kolmogorov Uncomputability & Rice's Theorem (stops `H20`):** No general algorithm can compute the shortest programme or decide arbitrary semantic equivalence classes for all inputs. Reflexive basis discovery (`H20`) cannot be an unbounded universal symmetry oracle; it must remain a **bounded Levin-ordered search** over structured computable families with deterministic fallback.
+2. **Wall 2 — Shannon Rate-Distortion & No-Free-Lunch Floor (stops `H21`):** Lossless compression cannot beat conditional entropy $H(Y \mid X)$, lossy compression cannot beat the rate-distortion frontier $R(D)$, and no fixed compact architecture beats uniform average performance across completely structureless distributions. Decision-quotient compression (`H21`) can only approach $R(D)$ for structured task families.
+3. **Wall 3 — Second Law of Thermodynamics / Landauer Limit (stops `H23`):** Irreversibly erasing one bit of entropy in a thermal bath at temperature $T$ dissipates at least $k_B T \ln 2$ joules ($\approx 2.87 \times 10^{-21}\text{ J}$ at $300\text{ K}$). Reversible refinement (`H23`) can drive mixing dissipation towards zero, but every genuine irreversible collapse of hypothesis volume pays the Landauer floor.
+4. **Wall 4 — Gödel / Lawvere Self-Reference Wall (stops dissolving the observer–environment cut):** Any consistent formal system expressive enough to encode arithmetic cannot decide its own complete consistency or absorb its own external verifier without contradiction (Lawvere's fixed-point theorem). Hone's neuro-algebraic loop (`H13`) and active experimental probes (`H18`) must retain an external verifier/world boundary rather than pretending self-certification closes the loop completely.
+
+---
+
+### A.4 Layer 6 — Exact Diminishing-Returns Stop Sign
+
+Asking *why* once more past Layer 5—*"Why obey the Second Law, why accept uncomputability, why separate observer from world?"*—crosses out of falsifiable engineering into tautology or unfalsifiable metaphysics. We therefore record an explicit **stop sign at Layer 6**:
+
+| Layer | Question Turned On | New Hypotheses | Buildable Primitives | Dominant Limit Hit | Marginal Engineering Gain | Verdict |
+| :---: | :--- | :---: | :---: | :--- | :--- | :--- |
+| **Layer 1** | 2026 dense Transformer defaults | `H1–H7` | `7` | Memory bandwidth, radial gauge, uniform depth | **Huge (`10×–100×` bytes/FLOPs/J)** — immediate Scale-1/2 build | **BUILD NOW** |
+| **Layer 2** | Hone's own Layer-1 fresh defaults | `H8–H14` | `7` | $O(T^2)$, $O(N^2)$, $O(d^2)$, $O(L)$, open-loop tools | **Large (asymptotic order drops)** — Scale-1/2 ablation ladder | **BUILD NOW** |
+| **Layer 3** | Layer-2 manifold, point-state & CMOS defaults | `H15–H19` | `5` | Fixed curvature/point state, passive sampling, CMOS | **High (`log` active probes, mixed geometry, analog/digital split)** | **HORIZON (Scale-3/4)** |
+| **Layer 4** | Layer-3 fixed basis, raw input & static codec | `H20–H22` | `3` | Basis stall, sensory nuisance entropy, static grammar | **Moderate–High (task-adaptive basis, Blackwell/MDL ceiling)** | **HORIZON (Scale-4)** |
+| **Layer 5** | Irreversible bit erasure in computation | `H23` + 4 Walls | `1` | Landauer $k_B T \ln 2$, Rice/Kolmogorov, Shannon $R(D)$, Gödel/Lawvere | **Asymptotic physical floor (`J / bit collapsed`)** | **PHYSICAL FLOOR** |
+| **Layer 6** | The four physical & mathematical walls | `None` | `0` | Tautology / unfalsifiable metaphysics | **Zero buildable primitives** | **STOP PEELING** |
+
+The marginal yield sequence $(7, 7, 5, 3, 1, 0)$ is monotonically non-increasing, sums to exactly `23` falsifiable hypotheses, and hits zero identically at Layer 6 and every deeper stratum ($k \ge 6$).
+
+---
+
+### A.5 Pre-Registered Deep-Horizon Hypotheses (`H15–H23`), Matched Nulls, and Kill Gates
+
+All Layer 3–5 hypotheses inherit the identical multi-seed, iso-resource, Holm–Bonferroni ($\alpha_{\mathrm{FWER}} = 0.05$) discipline of Section 3 and are gated behind Scale-1/Scale-2 core survival (no GPU budget is spent on `H15–H23` until the Scale-1 core clears its gates, though Scale-0 exact algebraic invariants are already machine-checked).
+
+| ID | Mechanism | Primary Falsifiable Prediction | Matched Baseline & Mechanism-Specific Null Control | Pre-Committed Kill Gate (`Gate H*`) | Promotion Criterion |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **H15** | Dynamic-Rank Mixed-Curvature Fibre Bundles | On-demand rank allocation across $\mathbb{H}^k \times S^m \times \mathcal{S}_{\mathrm{symp}}^{2r} \times \mathcal{D}$ outperforms fixed-dimension single-curvature $\mathbb{R}^D$ / $S^{D-1}$ cores at matched active rank on mixed hierarchical + geometric tasks. | Iso-active-rank Euclidean & single-sphere $S^{D-1}$ Hone cores + **Static Equal-Split Fibre Null** (fixed rank allocation across all inputs). | **Kill** if dynamic mixed-curvature routing adds $> 10\%$ latency overhead OR fails to beat single-sphere and static-split nulls by $\ge +2.5\text{ pp}$ on hierarchical/symplectic suites. | $\ge +4.0\text{ pp}$ accuracy on mixed-geometry benchmarks at $\le 0.75\times$ mean active rank vs fixed-dim sphere and static-split null ($p_{\mathrm{Holm}} < 0.05$). |
+| **H16** | Set-Valued / Multi-Modal Distributional Refinement | Maintaining an $m$-branch feasible set $\mathcal{U}_k$ with negative-curvature splitting cuts silent hallucination and calibrates geometric uncertainty volume better than single-point $x^*$ refinement. | Point-state Hone core + **Independent Multi-Seed Ensemble Null** (matched $m \times$ compute with independent uncoupled runs and no mode-splitting rule). | **Kill** if set-valued refinement fails to beat independent ensemble null on selective-prediction AUROC / ECE OR costs $> 1.5\times$ FLOPs vs matched $m$-member ensemble. | $\ge +5\text{ pp}$ selective accuracy at $95\%$ coverage AND strictly monotonic volume contraction on $\ge 95\%$ constraint-augmented trajectories vs independent ensemble null ($p_{\mathrm{Holm}} < 0.05$). |
+| **H17** | Runtime Pareto-Front Conditioning | A single checkpoint conditioned on $(\beta_{\mathrm{compute}}, \beta_{\mathrm{bits}}, \beta_{\mathrm{risk}})$ matches or beats dedicated per-budget models across the accuracy–energy–rigour frontier with strictly monotone resource response. | Suite of 5 separately trained budget-specific checkpoints + **Post-Hoc Thresholding Null** (single unconditioned checkpoint sweeping only halting $\tau$). | **Kill** if conditional checkpoint exhibits non-monotone resource inversion ($> 5\%$ price pairs) OR trails dedicated per-budget checkpoints by $> 1.5\text{ pp}$ hypervolume. | Dominates post-hoc thresholding null by $\ge +3\%$ Pareto hypervolume and stays within $\le 0.5\text{ pp}$ of dedicated checkpoints at $1/5\times$ storage with $\ge 99\%$ monotone response. |
+| **H18** | Closed-Loop Active Experimental Refinement | Information-gain verifier/counterfactual probes shrink ambiguity in $O(\log(1/\varepsilon))$ queries vs passive inference and random probes on under-specified code/proof debugging tasks. | Passive Hone core + **Random-Probe Null** (identical number of verifier/test calls chosen uniformly at random from legal probes). | **Kill** if active bisection needs $> 0.75\times$ as many probes as random-probe null to reach target accuracy OR fails empirical sub-linear probe scaling. | $\ge 2.5\times$ fewer verifier queries than random-probe null to reach $95\%$ resolution, fitting $O(\log(1/\varepsilon))$ empirical scaling ($p_{\mathrm{Holm}} < 0.05$). |
+| **H19** | Thermodynamics-Native Analog / Digital Split | Running unitary butterfly $T_\theta$ under realistic analog/photonic/stochastic noise ($4\text{–}6\text{ bit}$ ENOB) with crisp digital $\Pi_{\mathcal{C}}$ retains accuracy while cutting projected/measured mixing energy $\ge 5\times$. | All-digital INT4/ternary CMOS baseline + **All-Analog Unprojected Null** (analog $T_\theta$ without crisp digital $\Pi_{\mathcal{C}}$). | **Kill** if realistic $5$-bit analog noise degrades accuracy $> 2\text{ pp}$ even with digital $\Pi_{\mathcal{C}}$, OR if analog-digital boundary DAC/ADC overhead erases $> 70\%$ of energy gain. | Within $\le 1.0\text{ pp}$ of all-digital core at $\le 5\text{-bit}$ analog mixing ENOB, beating all-analog null by $\ge +10\text{ pp}$ constraint satisfaction with verified net $\ge 5\times$ system energy gain. |
+| **H20** | Stall-Triggered Reflexive Basis / Symmetry Discovery | Triggering bounded Levin search over orthogonal/quotient basis folds $\phi$ upon contraction stall ($\rho_k \to 1$) recovers convergence on out-of-distribution rotated/permuted problems. | Static-basis Hone core + **Random-Restart Perturbation Null** (identical extra compute spent on random Gaussian restarts on stall). | **Kill** if stall-triggered basis fold fails to unstick $\ge 30\%$ of stalled OOD instances OR fails to beat random-restart null at matched extra compute. | Unsticks $\ge 50\%$ of OOD stalled trajectories within bounded Levin budget $B$, beating random-restart null by $\ge +8\text{ pp}$ solved rate with zero regression on non-stalled inputs ($p_{\mathrm{Holm}} < 0.05$). |
+| **H21** | Decision-Quotient / Blackwell-Sufficient Compression | Filtering sensory inputs to decision-sufficient statistics $S(X)$ before refinement cuts input bandwidth and FLOPs $\ge 3\times$ with zero downstream decision/verifier loss. | Raw-input Hone core + **Reconstruction-Autoencoder Bottleneck Null** (matched bottleneck bit-rate trained for MSE/token reconstruction instead of decision sufficiency). | **Kill** if Blackwell bottleneck drops downstream decision accuracy $> 1.0\text{ pp}$ vs raw input OR fails to beat matched-bit reconstruction bottleneck by $\ge +3.0\text{ pp}$. | $\ge 3\times$ lower sensory bit-rate with $\le 0.3\text{ pp}$ decision-risk delta vs raw input and $\ge +5.0\text{ pp}$ decision accuracy over matched-bit reconstruction null ($p_{\mathrm{Holm}} < 0.05$). |
+| **H22** | Dyadic Co-Evolving Operator / Concept Codebooks | Incremental MDL-gated macro/concept codebook induction ($C_{\mathrm{dict}} < m\cdot\Delta_{\mathrm{bits}}$) cuts token length and per-task latency $\ge 25\%$ on evolving local repositories with exact lossless roundtrip. | Frozen static BPE codec + **Frequency-Only Merge Null** (merging top-frequency $n$-grams without strict MDL gain gate or lossless roundtrip verification). | **Kill** if lossless roundtrip fails on a single test sample (`0` tolerance) OR co-evolving codec fails to cut effective sequence length $\ge 15\%$ with non-inferior downstream accuracy. | $100\%$ exact lossless expand/compress roundtrip, $\ge 25\%$ sequence-length and latency drop on evolving local repos, and $\ge +2\text{ pp}$ accuracy vs frequency-only merge null. |
+| **H23** | Landauer-Optimal Reversible Refinement | Separating reversible bijective mixing (`0` erased bits) from measured dissipative collapse steps (`H13`/`H16`) lowers measured `J / bit collapsed` by $\ge 2\times$ (digital adiabatic/reversible sim) and $\ge 10\times$ (hardware-projected) vs irreversible baselines. | Standard irreversible dense & Hone baselines + **Uncontrolled Irreversible Damping Null** (matched accuracy using dissipative non-bijective contractions at every step). | **Kill** if reversible mixing architecture degrades accuracy $> 1.5\text{ pp}$ vs irreversible Hone core OR fails to cut erased-bit count per solved task by $\ge 3\times$. | $\ge 5\times$ reduction in irreversibly erased Shannon bits per solved task (verified by exact bit-erasure accounting) and $\ge 2\times$ lower measured energy per collapsed bit vs irreversible null. |
+
+---
+
+### A.6 Honest Prior-Art Attribution for Layers 3–5 (`N0` / `N1` / `N2`)
+
+Every underlying theorem and hardware concept in Layers 3–5 starts at **`N0` (classical foundations)**:
+- **Mixed-Curvature & Symplectic Geometry (`H15`):** Gu et al. (2019) product-of-constant-curvature spaces $\mathbb{H} \times S \times \mathbb{E}$, Hamiltonian/symplectic neural integrators (`N0`).
+- **Set-Valued Uncertainty & Conformal / Polytope Inference (`H16`):** Vovk et al. conformal prediction, interval/zonotope abstract interpretation (`N0`).
+- **Primal-Dual Pareto Conditioning & Active Bisection (`H17`, `H18`):** Lagrangian scalarisation and revealed-preference comparative statics (`N0`); generalised binary search / query-by-committee active learning (`N0`).
+- **Photonic / Analog Unitary Meshes (`H19`):** Reck et al. (1994) and Clements et al. (2016) Mach–Zehnder interferometer decompositions of $U(N)$ (`N0`).
+- **Reflexive Search, Blackwell Sufficiency, Grammar MDL & Reversible Physics (`H20–H23`, Walls 1–4):** Levin universal search (`1973`), Rice (`1953`), Kolmogorov (`1965`), Blackwell (`1951`) comparison of experiments, Shannon (`1959`) rate-distortion, Wolff/Nevill-Manning grammar induction (`N0`), Landauer (`1961`) & Bennett (`1973`) reversible computation, Gödel (`1931`) & Lawvere (`1969`) diagonal fixed-point theorem (`N0`).
+
+As in Section 5, **`N2`** is reserved strictly for newly verified end-to-end structural compositions or formal obstructions that survive adversarial multi-basis falsification.
+
+---
+
+### A.7 Machine-Checked Formal Extension (`lean/HoneCore/BedrockHorizon.lean`)
+
+To keep Scale-0 formal coverage synchronous with Addendum A, `lean/HoneCore/BedrockHorizon.lean` adds **35** additional Pure-`Init` Lean `4.36.0` theorems (bringing total `HoneCore` from `68` to **`103 / 103` literal-`[]`-axiom theorems**, verified by `VerifyAxioms.lean` and `leanchecker --fresh HoneCore RC=0`):
+
+| Lean Module | Hypotheses Covered | Theorems (`[]` Axioms) | Core Certified Invariants |
+| :--- | :--- | :---: | :--- |
+| `HoneCore/BedrockHorizon.lean` | `H15–H23` + Layer 6 | `35` | Dynamic fibre capacity split, exact rational hyperbolic Lorentz boost invariance & symplectic 2-form shear/Cayley preservation (`H15`); nested feasible-set width contraction & symmetric mode-split barycentre/variance (`H16`); primal-dual Pareto monotonicity & higher-price non-increasing-cost comparative statics (`H17`); exact $2^n$ active bisection volume contraction, strict drop & $n+1 \le 2^n$ (`H18`); cascaded MZI unitary norm preservation & digital projector non-amplification (`H19`); stall/contraction exclusion, bidirectional Cayley basis-fold contraction invariance & Wall-1 bounded Levin search (`H20`); Blackwell sufficient-statistic risk invariance & post-processing optimality monotonicity (`H21`); dyadic codebook MDL balance, strict compression win & lossless roundtrip (`H22`); bijective zero-erasure injectivity, zero reversible Landauer floor, Wall-3 strictly positive collapse energy & trajectory additivity (`H23`); Layer 1–5 buildability, monotone non-increasing yield, exact total `23`, and exact zero at $k \ge 6$ (Layer 6). |
+| **Cumulative Total (`HoneCore`)** | **`H1–H23` + Layer 6** | **`103 / 103`** | **Zero `sorry`, zero custom axioms, literally `[]` axioms, `leanchecker --fresh RC=0`.** |

@@ -676,4 +676,29 @@ theorem zsq_nonneg (x : Int) : (0 : Int) ≤ x * x := by
       rw [neg_mul_neg_d, d_pos]
       exact znonneg_ofNat ((n + 1) * (n + 1))
 
+theorem znonneg_of_pos_mul_nonneg {d x : Int} (hd : (0 : Int) < d) (h : (0 : Int) ≤ d * x) :
+    (0 : Int) ≤ x := by
+  rcases zpos_of_lt_zero hd with ⟨a, ha⟩
+  cases x with
+  | ofNat n => exact znonneg_ofNat n
+  | negSucc n =>
+      have hmul : d * Int.negSucc n = Int.negSucc (a * (n + 1) + n) := by
+        rw [ha]
+        have hp := pos_mul_neg_d (a + 1) n
+        have hsucc : (a + 1) * (n + 1) = (a * (n + 1) + n) + 1 := by
+          rw [nat_add_mul_af a 1 (n + 1), Nat.one_mul, ← Nat.add_assoc]
+        rw [hsucc, d_neg_ofNat] at hp
+        exact hp
+      rcases zle_elim h with ⟨k, hk⟩
+      rw [zsub_zero, hmul] at hk
+      cases hk
+
+theorem nat_le_of_mul_le_mul_right_pos_af {c a b : Nat} (hc : 0 < c) (h : a * c ≤ b * c) :
+    a ≤ b := by
+  cases nat_lt_or_ge_af b a with
+  | inl hlt =>
+      have hstrict : b * c < a * c := nat_mul_lt_mul_right_af hlt hc
+      exact False.elim (Nat.lt_irrefl (b * c) (Nat.lt_of_lt_of_le hstrict h))
+  | inr hle => exact hle
+
 end HoneCore.Arith
