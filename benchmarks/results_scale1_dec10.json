@@ -771,10 +771,10 @@
   },
   "verdicts_h1_to_h14": {
     "H1_decoupled_memory": "NOT_TESTED_AS_REGISTERED",
-    "H2_gauge_canonical_geometry": "NOT_KILLED_PROMOTION_NOT_MET",
+    "H2_gauge_canonical_geometry": "PROMOTION_NOT_MET_KILL_UNTESTED_AT_2P1_2P6_BPW",
     "H3_adaptive_continuous_refinement": "KILL_GATE_MET_LM_PILOT",
     "H4_continuous_latent_reasoning": "NOT_TESTED_AS_REGISTERED",
-    "H5_surprise_mdl_objective": "KILL_GATE_MET_LM_PILOT_AND_DEGENERATE_ON_SUITE_B",
+    "H5_surprise_mdl_objective": "NOT_TESTED_AS_REGISTERED_DEGENERATE_SUITE_B",
     "H6_gauge_wishart_lowbit_sram_c11": "NOT_TESTED_AS_REGISTERED",
     "H7_wishart_pullback_plasticity": "KILL_GATE_MET_SINGLE_SEED_PILOT",
     "H8_woodbury_context_compiler": "NOT_TESTED_AS_REGISTERED",
