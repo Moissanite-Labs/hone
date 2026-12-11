@@ -583,13 +583,13 @@ class IterativeRefinementCore(nn.Module):
         x_exact = (x_acc / total_p).to(x.dtype)
 
         if use_jfb:
-            # Exact O(1)-memory JFB phantom gradient at converged fixed point x*:
-            # Forward value == x_exact (0 train/eval discrepancy); backward == m-step Neumann adjoint!
-            h_ph = x_exact.detach()
+            # Exact O(1)-memory JFB phantom gradient at converged fixed point x* with zeroth-order
+            # Neumann input-embedding bypass: h_ph_in == x_exact in value while preserving d(x*)/d(x_0) = I!
+            h_ph = x + (x_exact - x).detach()
             k_start = max(0, self.k_max - self.phantom_grad_steps)
             for kp in range(k_start, self.k_max):
                 h_ph, _ = self._apply_step(h_ph, kp, cos, sin, constraint_fn=constraint_fn)
-            # Combine exact halting-gate grad (via x_exact) with exact phantom operator grad (via h_ph)
+            # Combine exact halting-gate grad (via x_exact) with exact phantom operator + input grad (via h_ph)
             x_out = x_exact + (h_ph - h_ph.detach())
         else:
             x_out = x_exact

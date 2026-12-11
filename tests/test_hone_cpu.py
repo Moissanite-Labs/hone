@@ -337,14 +337,24 @@ def test_h11_butterfly_exact_orthogonality() -> None:
     _check(bf_up.exact_orthogonality_error(dtype=torch.float64) < 1e-12, "Butterfly Stiefel frame violated")
     _check(bf_dn.exact_orthogonality_error(dtype=torch.float64) < 1e-12, "Butterfly Parseval frame violated")
 
-    # 3. Sub-quadratic FLOP & param savings at d=512
+    # 3. Verify batched materialized path (N > K) matches streaming O(P log P) path (N <= K) identically
+    x_big = torch.randn(4, 32, 64, dtype=torch.float64)  # N=128 > K=64 -> batched path
+    y_batched = bf_up(x_big)
+    y_stream = bf_up._apply_orthogonal(x_big) * bf_up.row_scale.to(torch.float64)
+    parity_err = float((y_batched - y_stream).abs().max().item())
+    _check(parity_err < 1e-12, f"Butterfly batched vs streaming path mismatch: err={parity_err}")
+
+    # 4. Sub-quadratic FLOP & param savings at d=512
     bf_512 = ButterflyOrthogonalLinear(512, 512, n_stacks=2)
     dense_flops = 2 * 512 * 512
     _check(bf_512.active_flops_per_token() < dense_flops * 0.15, "Butterfly d=512 should be >6x fewer FLOPs than dense")
-    # Gradients flow cleanly
+    # Gradients flow cleanly through BOTH streaming (N <= K) and batched (N > K) paths
     x32 = torch.randn(2, 6, 64, requires_grad=True)
     bf_up(x32).pow(2).mean().backward()
-    _check(x32.grad is not None and torch.isfinite(x32.grad).all().item(), "Butterfly backward failed")
+    _check(x32.grad is not None and torch.isfinite(x32.grad).all().item(), "Butterfly streaming backward failed")
+    x32_b = torch.randn(4, 24, 64, requires_grad=True)
+    bf_up(x32_b).pow(2).mean().backward()
+    _check(x32_b.grad is not None and torch.isfinite(x32_b.grad).all().item(), "Butterfly batched backward failed")
 
 
 def test_h12_delta_sparse_and_h13_proximal_projection() -> None:

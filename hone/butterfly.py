@@ -24,7 +24,6 @@ from typing import Optional
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.checkpoint import checkpoint as grad_checkpoint
 
 
 def _next_pow2(n: int) -> int:
@@ -145,14 +144,23 @@ class ButterflyOrthogonalLinear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         orig_dtype = x.dtype
-        # Keep native float64 (for exact unit tests) and native bfloat16 (for fast low-VRAM GPU runs);
-        # upcast float16 to float32 for numerical stability.
         work = x if orig_dtype in (torch.float64, torch.bfloat16, torch.float32) else x.float()
-        if self.training and torch.is_grad_enabled() and self.n_stages >= 6:
-            # Recompute O(P log P) butterfly stages during backward so activation memory is O(1) vs log P
-            y = grad_checkpoint(self._apply_orthogonal, work, use_reentrant=False)
-        else:
-            y = self._apply_orthogonal(work)
+        n_tokens = int(work.numel() // max(1, self.in_features))
+
+        if n_tokens > self.in_features and self.n_stages > 0:
+            # Batched GPU training fast path (N >> K): materialize the EXACT structured orthogonal
+            # operator Q_sub = Butterfly(I_K)[:M] once per step (O(K P log P) tiny memory) and apply
+            # via a single fused GEMM F.linear(x, Q_sub). Mathematically identical to per-token stages!
+            eye_k = torch.eye(self.in_features, device=work.device, dtype=work.dtype)
+            # _apply_orthogonal(eye_k) has rows = Q e_j -> shape [K, M]; transpose to [M, K]
+            q_mat = self._apply_orthogonal(eye_k).t()
+            q_scaled = q_mat * self.row_scale.to(work.dtype).unsqueeze(-1)
+            b = self.bias.to(work.dtype) if self.bias is not None else None
+            y = F.linear(work, q_scaled, b)
+            return y.to(orig_dtype)
+
+        # Streaming / inference path (N <= K): direct O(P log P) butterfly stages (zero O(d^2) matmul!)
+        y = self._apply_orthogonal(work)
         y = y * self.row_scale.to(y.dtype)
         if self.bias is not None:
             y = y + self.bias.to(y.dtype)
