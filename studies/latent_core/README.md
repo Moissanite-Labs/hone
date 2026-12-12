@@ -170,7 +170,7 @@ three static shapes. The study timed eager execution throughout.
 
 ### Reproduce from the repository root
 
-Use Python 3.12 with PyTorch (measured on 2.15.0), pytest and a C++ compiler
+Use Python 3.12 with PyTorch (measured on 2.15.0), NumPy, pytest and a C++ compiler
 for Inductor. The commands write only metrics to the temporary directory.
 
 ```bash
