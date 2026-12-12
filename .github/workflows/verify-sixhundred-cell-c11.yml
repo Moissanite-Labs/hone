@@ -9,13 +9,20 @@ on:
     paths:
       - 'kernels/sixhundred_cell_c11/**'
       - '.github/workflows/verify-sixhundred-cell-c11.yml'
+  workflow_dispatch:
+    inputs:
+      simd_runner:
+        description: 'Runner label with AVX-512 VBMI+VNNI hardware for strict SIMD job'
+        required: false
+        default: 'self-hosted'
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  verify-scalar-only:
-    name: C11 Scalar-Only Target (ASan+UBSan, TSan, 0-ULP Oracle, 15 Scalar Mutants & 3-Mode Determinism)
+  verify-scalar-and-native:
+    name: C11 Scalar & Host-Native Verification (ASan+UBSan, TSan, 0-ULP Oracle & 3-Mode Determinism)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -41,7 +48,18 @@ jobs:
           print("Zero bare asserts verified.")
           '
 
-      - name: Run 3-mode scalar-only isolated verification and byte-identical stdout check
+      - name: Compile-check AVX-512 VBMI+VNNI translation unit (-Wall -Wextra -Werror)
+        run: |
+          set -euo pipefail
+          gcc -std=c11 -O3 -mavx512f -mavx512bw -mavx512vl -mavx512vbmi -mavx512vnni \
+            -ffp-contract=off -Wall -Wextra -Werror -pthread -shared -fPIC \
+            -I kernels/sixhundred_cell_c11 \
+            kernels/sixhundred_cell_c11/sixhundred_cell_c11.c \
+            -o /tmp/libsixhundred_cell_avx512_compilecheck.so -lm
+          rm -f /tmp/libsixhundred_cell_avx512_compilecheck.so
+          echo "AVX-512 VBMI+VNNI C11 compile check passed."
+
+      - name: Run 3-mode --scalar-only isolated verification and byte-identical stdout check
         env:
           CUDA_VISIBLE_DEVICES: ""
           PYTHONDONTWRITEBYTECODE: "1"
@@ -57,7 +75,7 @@ jobs:
           d = json.loads(pathlib.Path("/tmp/shc_s1.json").read_text(encoding="utf-8"))
           v = d["verification"]
           if v["simd_avx512_vbmi_vnni_available"] is not False:
-              sys.exit("Expected simd_avx512_vbmi_vnni_available=false on scalar-only job")
+              sys.exit("Expected simd_avx512_vbmi_vnni_available=false on scalar-only check")
           if v["r5_scalar_mutants_killed"] != 15 or v["r5_simd_mutants_killed"] != 0 or v["r5_mutants_unavailable"] != 8:
               sys.exit(f"Unexpected scalar-only mutant counts: {v}")
           print("Scalar-only mutant split verified (15/15 scalar killed, 8 SIMD unavailable).")
@@ -65,9 +83,25 @@ jobs:
           echo "Byte-identical 3-mode scalar-only verification passed:"
           sha256sum /tmp/shc_s1.json
 
+      - name: Run 3-mode host-native isolated verification and byte-identical stdout check
+        env:
+          CUDA_VISIBLE_DEVICES: ""
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          grep -m1 "model name" /proc/cpuinfo || true
+          python3 -I -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py > /tmp/shc_m1.json
+          python3 -I -O -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py > /tmp/shc_m2.json
+          python3 -I -B -W error kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py > /tmp/shc_m3.json
+          cmp -s /tmp/shc_m1.json /tmp/shc_m2.json
+          cmp -s /tmp/shc_m1.json /tmp/shc_m3.json
+          echo "Byte-identical 3-mode host-native verification passed:"
+          sha256sum /tmp/shc_m1.json
+
   verify-avx512-simd:
-    name: C11 AVX-512 VBMI+VNNI Coverage (ASan+UBSan, TSan, 0-ULP Oracle, 23-Mutant Suite & 3-Mode Determinism)
-    runs-on: ubuntu-24.04
+    name: C11 AVX-512 VBMI+VNNI Required Coverage (--require-simd, 23/23 Mutants)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ inputs.simd_runner || 'self-hosted' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -79,11 +113,6 @@ jobs:
 
       - name: Install NumPy
         run: python3 -m pip install --upgrade pip numpy
-
-      - name: Inspect runner CPU SIMD flags
-        run: |
-          set -euo pipefail
-          grep -m1 -E "model name|flags" /proc/cpuinfo || true
 
       - name: Run 3-mode --require-simd verification and byte-identical stdout check
         env:

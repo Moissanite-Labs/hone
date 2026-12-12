@@ -67,8 +67,8 @@ Against the like-for-like `32,400`-row `5`-trit ternary sweep, `Hone-0 v2` runs 
 - **ASan+UBSan** (`-fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror`) and **TSan** (`-fsanitize=thread -fno-sanitize-recover=all`), exercising 8-thread concurrent first-call initialization across `shc_get_lut_i8()`, `shc_get_codebook_f32()`, and `shc_init()`, odd-tail (`R = 67, C = 2,496`) GEMV paths, and malformed packed ternary bytes (`243`, `244`, `255`) placed across the 4-row unrolled path, tile tail, and final scalar row tail.
 - **0-ULP parity and 5-seed distortion checks** between the independent pure-Python oracle, C11 scalar fallback, and C11 AVX-512 VBMI+VNNI (`1T/4T/8T`).
 - **23-mutant R5 suite** split cleanly into `15` scalar/ISA-independent mutants (always executed and required to die on every target) and `8` AVX-512 VBMI+VNNI SIMD-only mutants:
-  - On scalar-only builds (`--scalar-only`, or hosts without AVX-512 VBMI+VNNI), all `15/15` scalar/common mutants run and must be killed, while the `8` SIMD-only mutants are reported honestly as unavailable.
-  - With `--require-simd` (dedicated AVX-512 CI / native SIMD verification), AVX-512 VBMI+VNNI must be active and all `23/23` mutants (`15` scalar/common + `8` SIMD-only) must be killed.
+  - On scalar-only builds (`--scalar-only`, or hosts without AVX-512 VBMI+VNNI such as GitHub-hosted `ubuntu-24.04` AMD EPYC 7763 runners), all `15/15` scalar/common mutants run and must be killed, while the `8` SIMD-only mutants are reported honestly as unavailable.
+  - With `--require-simd` (run locally on AVX-512 VBMI+VNNI hardware or via the dedicated `verify-avx512-simd` `workflow_dispatch` job targeting an AVX-512 runner), AVX-512 VBMI+VNNI must be active and all `23/23` mutants (`15` scalar/common + `8` SIMD-only) must be killed. PR CI also compile-checks the AVX-512 VBMI+VNNI C11 translation unit with `-mavx512f -mavx512bw -mavx512vl -mavx512vbmi -mavx512vnni -Wall -Wextra -Werror`.
 
 ```bash
 # Deterministic native verification (byte-identical JSON across -I -B, -I -O -B, and -I -B -W error)
