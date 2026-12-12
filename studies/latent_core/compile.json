@@ -9,6 +9,8 @@
   ],
   "compile_seed": 17,
   "exact_replay": true,
+  "ood_hybrid_hits": 5760,
+  "ood_hybrid_total": 5760,
   "checks": {
     "A": {
       "depth": 4,

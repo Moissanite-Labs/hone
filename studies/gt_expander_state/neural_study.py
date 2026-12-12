@@ -25,7 +25,7 @@ from studies.latent_core.transformer import Transformer, WIDTH
 
 ID = tuple(range(8, 33))
 OOD = (64, 256, 1024)
-ARMS = ("CoT", "GRU", "Z256", "XOR", "CRC16", "FNV16", "Slots-8", "GT-A8")
+ARMS = ("CoT", "GRU", "Z256", "XOR", "CRC16", "FNV16-word", "FNV16", "Slots-8", "GT-A8")
 DRAWS = 32
 EVAL = 16
 
@@ -56,7 +56,8 @@ def retrieval(depth: int, n: int, rng: torch.Generator, burst: int = BURST):
     """Return (query, shuffled candidates) and the matching candidate index.
 
     Byte length before the common suffix is depth. All three foils modify a
-    window at the same even offset. FNV receives big-endian 16-bit words.
+    window at the same even offset. FNV16-word receives big-endian 16-bit
+    words; FNV16 receives individual bytes matching the C benchmark.
     """
     if depth < 8 or burst < 0:
         raise ValueError("Expected depth >= 8 and a nonnegative burst")
@@ -76,6 +77,14 @@ def retrieval(depth: int, n: int, rng: torch.Generator, burst: int = BURST):
 
 
 def fnv16(data: bytes) -> int:
+    """Byte-at-a-time FNV-1a with the low 16 bits of the FNV-32 constants."""
+    h = 0x9DC5
+    for b in data:
+        h = ((h ^ b) * 0x193) & 0xFFFF
+    return h
+
+
+def fnv16_word(data: bytes) -> int:
     """FNV-1a with 16-bit tokens. A trailing single byte is zero-padded."""
     h = 0x9DC5
     it = iter(data)
@@ -92,7 +101,7 @@ def register(arm: str, stream: Tensor) -> Tensor:
     if arm == "Z256":
         return (stream.sum(1) & 255)[:, None]
     reducer = {"XOR": lambda p: reduce(xor, p), "CRC16": lambda p: crc_hqx(p, 0),
-               "FNV16": fnv16}[arm]
+               "FNV16-word": fnv16_word, "FNV16": fnv16}[arm]
     return torch.tensor([reducer(bytes(row)) for row in stream.tolist()])[:, None]
 
 

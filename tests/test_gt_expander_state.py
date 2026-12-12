@@ -2,6 +2,7 @@
 
 from collections import Counter
 import csv
+from fractions import Fraction
 import io
 from itertools import combinations
 import json
@@ -213,9 +214,19 @@ class ScanTests(unittest.TestCase):
             self.assertTrue(torch.equal(words[torch.arange(8), 1 + labels], words[:, 0]))
             self.assertTrue((words[:, 1:] == words[:, :1]).all(-1).sum(1).eq(1).all())
             self.assertTrue((words[..., -64:] == torch.tensor(list((b"ABCDEFGIL"*8)[:64]))).all())
-            for arm in ("Z256", "XOR", "CRC16", "FNV16"):
+            for arm in ("Z256", "XOR", "CRC16", "FNV16-word"):
                 codes = study.register(arm, words.flatten(0, 1)).view(8, 5)
                 self.assertTrue(((codes[:, :1] == codes[:, 1:]).sum(1) >= 2).all())
+            byte_fnv = study.register("FNV16", words.flatten(0, 1)).view(8, 5)
+            # Byte-wise FNV16 is not defeated by the word-MSB foil.
+            self.assertTrue(((byte_fnv[:, :1] == byte_fnv[:, 1:]).sum(1) == 1).all())
+        # Byte-wise FNV16 matches the C benchmark recurrence (0x9dc5, * 403 mod 2^16).
+        sample_bytes = b"HONE4ABCDEFGIL"
+        expected = 0x9DC5
+        for b in sample_bytes:
+            expected = ((expected ^ b) * 403) & 0xFFFF
+        self.assertEqual(study.fnv16(sample_bytes), expected)
+        self.assertNotEqual(study.fnv16(sample_bytes), study.fnv16_word(sample_bytes))
 
     def test_graph_resets_preserve_first_write_and_target(self):
         def draw(burst):
@@ -250,6 +261,9 @@ class ScanTests(unittest.TestCase):
                  for r in rows}
         self.assertEqual(len(cells), len(rows))
         self.assertTrue(report.neural_gate(rows))
+        self.assertEqual(report.accuracy(rows, "FNV16-word", ("D+",)), Fraction(70, 144))
+        self.assertEqual(report.accuracy(rows, "FNV16", ("D+",)), Fraction(129, 144))
+        self.assertEqual(report.accuracy(rows, "GT-A8", ("D+",)), Fraction(142, 144))
         for arm in study.ARMS:
             model = (study.SequenceModel(arm) if arm in ("CoT", "GRU")
                      else study.CayleyHybrid(arm))

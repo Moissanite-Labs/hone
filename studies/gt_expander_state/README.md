@@ -184,13 +184,17 @@ B+ measures this architectural difference. It does not isolate A8.
 foils swap two unequal middle bytes, XOR the CRC16 generator
 `01 10 21`, or XOR `80 00 80` at the same even offset. Each of the
 five streams has $T$ bytes followed by 64 bytes cycling through
-`ABCDEFGIL`. FNV16 consumes big-endian pairs and pads a trailing byte
-with zero. Each targeted summary ties at least one foil with the answer,
-making those positions indistinguishable given only the summaries.
-The slot control preserves the first eight bytes. Each register arm
-feeds four bitwise distances between the terminal summaries into the
-same type of learned cell and four-way head. Only the A8 arm uses the
-seven-cycle table here. The optional A12 path uses the same scan.
+`ABCDEFGIL`. `FNV16-word` consumes big-endian pairs and pads a trailing
+byte with zero, so the word-MSB foil cancels inside it. The byte-at-a-time
+`FNV16` arm matches the C benchmark's byte-wise update and serves as a
+same-width 16-bit control that is not defeated by that word-specific foil.
+Each targeted summary (`Z256`, `XOR`, `CRC16`, `FNV16-word`) ties at
+least one foil with the answer, making those positions indistinguishable
+given only the summaries. The slot control preserves the first eight
+bytes. Each register arm feeds four bitwise distances between the terminal
+summaries into the same type of learned cell and four-way head. Only the
+A8 arm uses the seven-cycle table here. The optional A12 path uses the
+same scan.
 
 CoT and GRU use their original graph decoders. For retrieval, each
 encodes all five streams separately. CoT also writes a two-bit tape,
@@ -221,14 +225,21 @@ and shuffled OOD weight B+ and D+ equally.
 | Z256 | 30,012 | 27.75% | 35.42% | 30.56% | 29.17% | 29.86% | 28.12% |
 | XOR | 30,012 | 27.17% | 37.17% | 34.03% | 31.25% | 32.64% | 28.47% |
 | CRC16 | 30,012 | 26.75% | 49.50% | 35.42% | 47.92% | 41.67% | 29.86% |
-| FNV16 | 30,012 | 26.42% | 50.33% | 32.64% | 48.61% | 40.62% | 26.39% |
+| FNV16-word | 30,012 | 26.42% | 50.33% | 32.64% | 48.61% | 40.62% | 26.39% |
+| FNV16 | 30,012 | 27.50% | 88.42% | 36.11% | 89.58% | 62.85% | 33.33% |
 | Slots-8 | 30,012 | 100% | 52.33% | 100% | 23.61% | 61.81% | 27.08% |
 | **Cayley-Hybrid** | **30,012** | **100%** | **99.67%** | **100%** | **98.61%** | **99.31%** | **34.38%** |
 
 The [gate calculation](report.py) checks 95% on each task by seed and
-by length, and a pooled lead of 35 percentage points over CoT, GRU, sum,
-XOR, CRC16 and FNV16. Cayley-Hybrid led CRC16 by **57.64 points** pooled
-and Slots-8 by **37.50**. On D+ alone it led FNV16 by **50.00 points**.
+by length, and a pooled lead of 35 percentage points over the targeted
+controls (CoT, GRU, Z256, XOR, CRC16 and FNV16-word). Cayley-Hybrid led
+CRC16 by **57.64 points** pooled and Slots-8 by **37.50**. On D+ alone
+its **50.00-point** lead over `FNV16-word` (98.61% vs 48.61%, 142/144 vs
+70/144) is specific to that word-injected foil; against the matched-width
+byte-wise `FNV16` control (129/144, 89.58%), Cayley-Hybrid led by
+**9.03 points** on D+ and **36.46 points** pooled across B+ and D+
+(per-seed pooled leads 37.50, 32.29 and 39.58 points, with seed 29
+below the 35-point per-seed gate margin used for the targeted controls).
 
 * B+ scored 144/144. D+ scored 47/48, 47/48 and 48/48 in increasing
   length order. Two individual D+ cells scored **15/16** (93.75%),

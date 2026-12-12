@@ -1,4 +1,11 @@
-"""Check that the published counts suffice to audit each gate."""
+"""Check that the published counts suffice to audit each gate.
+
+Live three-seed hybrid retraining, OOD A/A+/B/C/C+ accuracy replay, and CPU
+Inductor full-graph compilation run via `python -I -B -m studies.latent_core.verify`
+in `.github/workflows/latent-core.yml`. This module audits the committed five-arm
+matrix (`results.csv`, `null_check.csv`, `compile.json`) for internal consistency
+and gate arithmetic.
+"""
 
 import json
 from pathlib import Path
@@ -95,6 +102,8 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(receipt["arm"], "hybrid")
         self.assertEqual(receipt["seeds"], list(SEEDS))
         self.assertEqual(receipt["compile_seed"], SEEDS[0])
+        self.assertEqual(receipt["ood_hybrid_total"], len(SEEDS) * len(report.SUITES) * len(OOD_DEPTHS) * N)
+        self.assertEqual(receipt["ood_hybrid_hits"], receipt["ood_hybrid_total"])
         for task in report.SUITES:
             check = receipt["checks"][task]
             depth = SLOTS + 1 if task.startswith("C") else 4

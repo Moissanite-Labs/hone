@@ -192,11 +192,21 @@ on one i9-11900H CPU thread. Timing varies by host and load.
 
 ## Verification and reproduction
 
-All three hybrid seeds replayed weights, buffers and probe logits exactly.
-At seed 17, [CPU Inductor](compile.json) captured one full graph per suite,
-with zero breaks and zero maximum absolute logit difference from eager.
+All three hybrid seeds replayed weights, buffers, probe logits, and all
+5,760 OOD A/A+/B/C/C+ answers (128 draws × 3 OOD depths × 5 suites × 3 seeds)
+exactly. At seed 17, [CPU Inductor](compile.json) captured one full graph per
+suite, with zero breaks and zero maximum absolute logit difference from eager.
 These are static probes at batch eight, depth 4 for A/A+/B and depth 9 for
 C/C+. Long-depth accuracy and latency were measured in eager mode.
+
+Hosted CI (`.github/workflows/latent-core.yml`) runs both layers: the three
+`pytest` modes audit the committed five-arm matrix (`results.csv`,
+`null_check.csv`, `compile.json`) plus the live D+ training/Inductor check,
+and a dedicated step executes `studies.latent_core.verify` live at HEAD to
+retrain all three hybrid seeds twice, assert all 5,760 OOD A/A+/B/C/C+
+answers against `results.csv`, and compile all five suites through CPU
+Inductor. Regenerating the full five-arm timing and null matrix
+(`studies.latent_core.study`) remains a separate local command below.
 
 From the repository root, use Python 3.12, PyTorch (measured on 2.15.0),
 NumPy, pytest and a C++ compiler. The commands save metrics only.

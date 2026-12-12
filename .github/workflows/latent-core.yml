@@ -39,3 +39,27 @@ jobs:
           python -I -B -m pytest -q
           python -I -O -B -m pytest -q
           python -I -B -W error -m pytest -q
+          python -I -B studies/latent_core/report.py
+          python -I -B studies/gt_expander_state/report.py
+      - name: Replay 3-seed hybrid training, OOD A/A+/B/C/C+ gates, and CPU Inductor graphs
+        run: |
+          python -I -B -c '
+          import json, pathlib, sys
+          sys.path.insert(0, ".")
+          from studies.latent_core.verify import verify
+          live = verify()
+          out = pathlib.Path("'"$RUNNER_TEMP"'/compile.json")
+          out.write_text(json.dumps(live, indent=2) + "\n")
+          print(out.read_text())
+          committed = json.loads(pathlib.Path("studies/latent_core/compile.json").read_text())
+          assert live["exact_replay"] is True
+          for key in ("backend", "arm", "seeds", "compile_seed", "ood_hybrid_hits", "ood_hybrid_total"):
+              assert live[key] == committed[key], (key, live[key], committed[key])
+          assert set(live["checks"]) == set(committed["checks"])
+          for suite, check in live["checks"].items():
+              ref = committed["checks"][suite]
+              assert (check["depth"], check["records"], check["graphs"], check["breaks"]) == (
+                  ref["depth"], ref["records"], 1, 0
+              ), (suite, check, ref)
+              assert check["max_abs"] < 1e-5, (suite, check)
+          '
