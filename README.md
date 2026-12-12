@@ -2,6 +2,8 @@
 
 **An iterative, gauge-canonical, quotient-manifold statistical refinement engine for compact local-device intelligence.**
 
+**Project site:** <https://moissanite-labs.github.io/hone/> (source in [`site/`](site/), deployed by [`.github/workflows/pages.yml`](.github/workflows/pages.yml))
+
 ---
 
 ## Why This Exists (The 2040 Lens)
