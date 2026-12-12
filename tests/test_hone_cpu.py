@@ -12,6 +12,8 @@ import json
 import os
 import resource
 import sys
+import tempfile
+import time
 import zlib
 from pathlib import Path
 from typing import Callable, List, Tuple
@@ -40,7 +42,7 @@ import torch.nn.functional as F
 _POST_TORCH_HWM_MIB = _vmhwm_mib()
 
 from benchmarks.bench_c11_cpu import run_bank_benchmark, verify_c11_bit_parity
-from benchmarks.datasets import AlgorithmicMultiTaskGenerator, make_synthetic_lm_streams
+from benchmarks.datasets import AlgorithmicMultiTaskGenerator, LongRangeMultiHopGenerator, make_synthetic_lm_streams
 from benchmarks.train_ablation import build_ablation_arms, run_h7_plasticity_experiment
 from hone import (
     BaselineTransformer,
@@ -49,7 +51,9 @@ from hone import (
     DecoupledAssociativeMemory,
     GaugeQuantLinear,
     GaugeSphereLinear,
+    HoneCpuSramRuntime,
     HoneModel,
+    load_hone_sram_into_model,
     HoneSRAMKernel,
     KeyBiasGauge,
     MatchedDenseFFNNull,
@@ -60,15 +64,18 @@ from hone import (
     SphereRMSNorm,
     WoodburyCausalContextLayer,
     WoodburyContextCompiler,
+    analytical_profile_from_config,
     apply_rope,
     attach_wishart_adapters,
     collect_anchor_grams,
     compute_hone_loss,
     compute_model_profile,
     compute_pullback_projector,
+    export_hone_sram_package,
     export_wishart_skill_patch,
     make_scale0_cpu_config,
     make_scale1_gpu_config,
+    make_scale2_gpu_config,
     project_linear_conservation,
     verify_wishart_skill_patch,
 )
@@ -589,6 +596,190 @@ def test_h8_woodbury_context_compiler_and_phase2_hooks() -> None:
     _check(g_err < 1e-12, f"H10 DataGaugeQuotient sign/scale invariance violated: err={g_err}")
 
 
+def test_h14a_contractive_steelman() -> None:
+    """Verify H14a-Contractive Banach contraction ratio q<1, finite embedding/block grads, and early exit."""
+    torch.manual_seed(14)
+    cfg = make_scale0_cpu_config(
+        contractive_implicit=True,
+        contractive_gamma=0.75,
+        contractive_damping=0.80,
+        contractive_spectral_norm=True,
+        contractive_spec_bound=2.5,
+        phantom_grad_steps=1,
+    )
+    model = HoneModel(cfg)
+    x = torch.randint(0, cfg.vocab_size, (3, 24))
+    y = torch.randint(0, cfg.vocab_size, (3, 24))
+    model.train()
+    logits, aux = model(x)
+    loss, _ = compute_hone_loss(logits, y, aux, cfg)
+    loss.backward()
+
+    _check(torch.isfinite(loss).item(), "H14a-Contractive non-finite loss")
+    _check(model.tok_emb.weight.grad is not None and float(model.tok_emb.weight.grad.abs().sum().item()) > 0.0,
+           "H14a-Contractive zero tok_emb grad")
+    _check(model.core.blocks[0].attn.wq.weight.grad is not None and float(model.core.blocks[0].attn.wq.weight.grad.abs().sum().item()) > 0.0,
+           "H14a-Contractive zero block grad")
+    q_mean = float(aux["mean_contraction_q"].item())
+    _check(0.0 < q_mean < 1.0, f"H14a-Contractive failed Banach contraction q<1: q={q_mean}")
+    r_norms = aux["residual_norms"].detach().float()
+    _check(float(r_norms[..., -1].mean().item()) < float(r_norms[..., 0].mean().item()),
+           "H14a-Contractive residual norms did not decay across steps")
+
+    # Verify spectral norm bound holds on bounded linear layer
+    lin = model.core.blocks[0].attn.wo
+    w_eff = lin._apply_spectral_bound(lin._quantized_weight_and_codes()[0]).detach().float()
+    s_max = float(torch.linalg.svdvals(w_eff)[0].item())
+    _check(s_max <= cfg.contractive_spec_bound + 0.15, f"Spectral bound violated: sigma={s_max}")
+
+    # Eval early-exit check
+    model.eval()
+    with torch.no_grad():
+        logits_ee, aux_ee = model(x, early_exit_eval=True)
+    _check(torch.isfinite(logits_ee).all().item(), "H14a-Contractive eval early-exit non-finite")
+    _check(1.0 <= float(aux_ee["mean_steps"].item()) <= float(cfg.k_max), "H14a-Contractive eval steps out of range")
+
+
+def test_scale2_braided_accounting_and_long_range_gen() -> None:
+    """Verify Scale-2 (~131M) analytical iso-param/iso-FLOP parity (<3%) & L=256 multi-hop generator."""
+    cfg2 = make_scale2_gpu_config()
+    _check(not cfg2.contractive_implicit, "Scale-2 must exclude falsified H14a contractive implicit loop")
+    _check(
+        cfg2.use_woodbury_context and cfg2.use_butterfly_step_mixer and cfg2.use_hierarchical_routing
+        and cfg2.delta_sparse_mode and cfg2.use_proximal_projection and cfg2.quantize_memory_values,
+        "Scale-2 must braid all verified Scale-1 winners",
+    )
+    p_base = analytical_profile_from_config(cfg2, "baseline")
+    p_hone = analytical_profile_from_config(cfg2, "hone")
+    param_gap = abs(p_base["total_params"] - p_hone["total_params"]) / float(p_base["total_params"])
+    flop_gap = abs(p_base["non_emb_flops_per_tok"] - p_hone["non_emb_flops_per_tok"]) / float(p_base["non_emb_flops_per_tok"])
+    _check(100_000_000 <= p_hone["total_params"] <= 150_000_000, f"Scale-2 params out of 100M-150M band: {p_hone['total_params']}")
+    _check(param_gap < 0.03, f"Scale-2 iso-param gap >= 3%: base={p_base['total_params']} hone={p_hone['total_params']}")
+    _check(flop_gap < 0.05, f"Scale-2 iso-FLOP gap >= 5%: base={p_base['non_emb_flops_per_tok']} hone={p_hone['non_emb_flops_per_tok']}")
+
+    gen = LongRangeMultiHopGenerator(seq_len=256, kb_seed=2026)
+    rng = np.random.default_rng(7)
+    b_anc = gen.sample_anchor_batch(12, rng, torch.device("cpu"))
+    b_sb = gen.sample_skillb_batch(6, rng, torch.device("cpu"))
+    _check(b_anc.input_ids.shape == (12, 256) and b_anc.targets.shape == (12, 256), "L=256 anchor shape mismatch")
+    _check(set(b_anc.task_ids.tolist()) == {1, 2, 3, 4, 5}, f"Missing anchor task IDs: {set(b_anc.task_ids.tolist())}")
+    _check(set(b_sb.task_ids.tolist()) == {6}, f"Unexpected Skill-B task IDs: {set(b_sb.task_ids.tolist())}")
+    _check(int(b_anc.input_ids.max().item()) < 256 and int(b_anc.answer_pos.max().item()) < 256, "Token/pos out of bounds")
+
+
+def test_sram_export_c11_parity_and_hotswap() -> None:
+    """Verify full braided Hone-0 SRAM export, exact C11 machine-epsilon parity, & <100ms Wishart hot-swap."""
+    torch.manual_seed(22)
+    cfg = make_scale0_cpu_config(
+        quant_mode="ternary",
+        memory_heads=2,
+        quantize_memory_values=True,
+        use_woodbury_context=True,
+        use_butterfly_step_mixer=True,
+        use_hierarchical_routing=True,
+        delta_sparse_mode=True,
+        use_proximal_projection=True,
+        proximal_constraint="typed_sphere",
+        proximal_groups=4,
+    )
+    model = HoneModel(cfg)
+    model.eval()
+    sample_ids = torch.randint(0, cfg.vocab_size, (1, 4))
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        stage = Path(tmpdir)
+        manifest = export_hone_sram_package(model, stage, sample_ids)
+        _check(len(manifest["binary_sha256"]) == 64, "Invalid binary SHA-256")
+        rt = HoneCpuSramRuntime(stage)
+
+        # Verify exact layer-wise C11 parity + end-to-end prefix parity against exported PyTorch reference
+        ref = np.load(stage / manifest["parity_file"])
+        max_layer_err = 0.0
+        n_probed = 0
+        for pk in ref.files:
+            if not pk.startswith("probe_x__"):
+                continue
+            suffix = pk[len("probe_x__"):]
+            lname = suffix.replace("__", ".")
+            y_c11 = rt.c11_linear(lname, ref[pk])
+            err = float(np.max(np.abs(y_c11 - ref[f"probe_y__{suffix}"])))
+            max_layer_err = max(max_layer_err, err)
+            n_probed += 1
+        _check(n_probed >= 5, f"Too few probed layers: {n_probed}")
+        _check(max_layer_err < 1e-4, f"Layer C11 parity error too high: {max_layer_err}")
+
+        def _run_prefix(early_exit: bool = False) -> np.ndarray:
+            st = rt.init_decode_state(max_len=16)
+            out_l = []
+            for tok in sample_ids[0].tolist():
+                lg, _ = rt.decode_token(int(tok), st, early_exit=early_exit, compute_logits=True)
+                _check(lg is not None, "Expected non-None logits")
+                out_l.append(lg)
+            return np.stack(out_l, axis=0)
+
+        logits_base = _run_prefix(early_exit=False)
+        e2e_err = float(np.max(np.abs(logits_base - ref["ref_logits_int8emb"])))
+        top1_match = float(np.mean(np.argmax(logits_base, axis=-1) == np.argmax(ref["ref_logits_fp32"], axis=-1)))
+        _check(e2e_err < 1e-4, f"E2E C11 parity error too high: {e2e_err}")
+        _check(top1_match == 1.0, f"Top-1 token mismatch on C11 SRAM runtime: {top1_match}")
+
+        # Export a Wishart skill patch and live hot-swap onto the C11 SRAM runtime
+        targets = ["core.blocks.0.attn.wo", "core.blocks.0.ffn.w_down"]
+        cal = [torch.randint(0, cfg.vocab_size, (2, 8)) for _ in range(3)]
+        grams = collect_anchor_grams(model, targets, cal)
+        adapters, _ = attach_wishart_adapters(model, grams, mode="wishart_orth", rank=4, alpha=8.0, a_rel=0.05)
+        with torch.no_grad():
+            for ad in adapters:
+                ad.lora_B.normal_(0.0, 0.1)
+        patch_bytes, _ = export_wishart_skill_patch(model, grams, skill_name="unit_sram_hotswap", max_anchor_leakage_bound=0.5)
+
+        t0 = time.perf_counter()
+        swap_info = rt.hot_swap_wishart_patch(patch_bytes)
+        swap_ms = (time.perf_counter() - t0) * 1000.0
+        _check(swap_ms < 100.0, f"Wishart hot-swap exceeded 100ms: {swap_ms:.2f}ms")
+        _check(swap_info["n_patched_layers"] == 2, f"Expected 2 patched layers, got {swap_info['n_patched_layers']}")
+
+        logits_patched = _run_prefix(early_exit=False)
+        delta = float(np.max(np.abs(logits_patched - logits_base)))
+        _check(delta > 1e-5, f"Patched runtime produced zero logit delta: {delta}")
+
+        rt.clear_wishart_patch()
+        logits_restored = _run_prefix(early_exit=False)
+        restore_err = float(np.max(np.abs(logits_restored - logits_base)))
+        _check(restore_err == 0.0, f"clear_wishart_patch failed exact restore: {restore_err}")
+
+        # Verify round-trip reload of .hsram binary back into PyTorch HoneModel (<1e-4 parity)
+        reloaded_model, _ = load_hone_sram_into_model(stage, device="cpu")
+        with torch.no_grad():
+            r_logits, _ = reloaded_model(sample_ids, early_exit_eval=False)
+        reload_err = float(np.max(np.abs(r_logits[0].numpy() - ref["ref_logits_int8emb"])))
+        _check(reload_err < 1e-4, f"Reloaded .hsram PyTorch parity error too high: {reload_err}")
+
+        # 1-byte corrupt-zlib tamper AND valid-recompressed payload SHA-256 tamper MUST be rejected
+        bad = bytearray(patch_bytes)
+        bad[-1] ^= 0xFF
+        tamper_rejected = False
+        try:
+            rt.hot_swap_wishart_patch(bytes(bad))
+        except Exception:
+            tamper_rejected = True
+        _check(tamper_rejected, "Corrupt-zlib tampered Wishart patch was not rejected by HoneCpuSramRuntime")
+
+        import json as _json
+        import zlib as _zlib
+
+        env_bad = _json.loads(_zlib.decompress(patch_bytes).decode("utf-8"))
+        k0 = next(iter(env_bad["layers"].keys()))
+        env_bad["layers"][k0]["scaling"] = float(env_bad["layers"][k0]["scaling"]) + 0.125
+        recomp_bad = _zlib.compress(_json.dumps(env_bad, sort_keys=True, separators=(",", ":")).encode("utf-8"), level=6)
+        sha_tamper_rejected = False
+        try:
+            rt.hot_swap_wishart_patch(recomp_bad)
+        except ValueError:
+            sha_tamper_rejected = True
+        _check(sha_tamper_rejected, "Payload-SHA256 tampered Wishart patch was not rejected by HoneCpuSramRuntime")
+
+
 def main() -> None:
     tests: List[Tuple[str, Callable[[], None]]] = [
         ("H2_gauge_invariance", test_h2_gauge_invariance),
@@ -600,8 +791,11 @@ def main() -> None:
         ("H11_butterfly_exact_orthogonality", test_h11_butterfly_exact_orthogonality),
         ("H12_delta_sparse_and_H13_proximal", test_h12_delta_sparse_and_h13_proximal_projection),
         ("H14_implicit_adjoint_and_skill_patch", test_h14_implicit_adjoint_and_skill_patch_verifier),
+        ("H14a_contractive_steelman", test_h14a_contractive_steelman),
         ("H8_woodbury_and_H9_H10_phase2_hooks", test_h8_woodbury_context_compiler_and_phase2_hooks),
         ("Scale1_accounting_and_Scale0_e2e", test_scale1_iso_param_iso_flop_accounting_and_scale0_end_to_end),
+        ("Scale2_braided_accounting_and_L256_gen", test_scale2_braided_accounting_and_long_range_gen),
+        ("SRAM_export_c11_parity_and_hotswap", test_sram_export_c11_parity_and_hotswap),
     ]
     for name, fn in tests:
         fn()

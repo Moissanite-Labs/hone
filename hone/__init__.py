@@ -1,7 +1,8 @@
 """Hone: Gauge-canonical, iterative quotient-manifold statistical refinement engine."""
 
 from .butterfly import ButterflyOrthogonalLinear
-from .config import HoneConfig, make_scale0_cpu_config, make_scale1_gpu_config
+from .config import HoneConfig, make_scale0_cpu_config, make_scale1_gpu_config, make_scale2_gpu_config
+from .export_sram import HoneCpuSramRuntime, export_hone_sram_package, load_hone_sram_into_model
 from .gauge import GaugeSphereLinear, KeyBiasGauge, RotaryCache, SphereRMSNorm, StandardRMSNorm, apply_rope
 from .memory import (
     DecoupledAssociativeMemory,
@@ -37,6 +38,10 @@ __all__ = [
     "HoneConfig",
     "make_scale0_cpu_config",
     "make_scale1_gpu_config",
+    "make_scale2_gpu_config",
+    "HoneCpuSramRuntime",
+    "export_hone_sram_package",
+    "load_hone_sram_into_model",
     "GaugeSphereLinear",
     "KeyBiasGauge",
     "RotaryCache",

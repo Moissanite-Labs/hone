@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -342,3 +342,304 @@ def make_synthetic_lm_streams(
         TokenStreamDataset(_gen(train_tokens), seq_len=seq_len, name="synthetic_scale0:train"),
         TokenStreamDataset(_gen(val_tokens), seq_len=seq_len, name="synthetic_scale0:val"),
     )
+
+
+# --------------------------------------------------------------------------- #
+# Scale-2 Multi-Domain Open Text (WikiText-103 + FineWeb-Edu, BPE-8192)       #
+# --------------------------------------------------------------------------- #
+
+class MixedTokenStreamDataset:
+    """Weighted multi-domain token stream sampling cleanly across disjoint corpora."""
+
+    def __init__(
+        self,
+        streams: List[TokenStreamDataset],
+        weights: List[float],
+        name: str = "scale2_mixed",
+    ) -> None:
+        if len(streams) != len(weights) or len(streams) == 0:
+            raise ValueError("streams and weights must be non-empty and have equal length")
+        w = np.asarray(weights, dtype=np.float64)
+        w = w / w.sum()
+        self.streams = streams
+        self.weights = w
+        self.name = name
+        self.seq_len = streams[0].seq_len
+        self.n_tokens = int(sum(s.n_tokens for s in streams))
+
+    def sample_batch(
+        self,
+        batch_size: int,
+        rng: np.random.Generator,
+        device: torch.device,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        # Deterministic proportional split per batch so every step sees both domains
+        counts = np.maximum(1, np.floor(self.weights * batch_size).astype(np.int64))
+        counts[0] += batch_size - int(counts.sum())
+        xs = []
+        ys = []
+        for s, c in zip(self.streams, counts):
+            if int(c) <= 0:
+                continue
+            xi, yi = s.sample_batch(int(c), rng, device=device)
+            xs.append(xi)
+            ys.append(yi)
+        return torch.cat(xs, dim=0), torch.cat(ys, dim=0)
+
+
+def load_scale2_open_text_mixture(
+    vocab_size: int = 8192,
+    seq_len: int = 256,
+    max_wt_tokens: int = 28_000_000,
+    max_fw_tokens: int = 44_000_000,
+    fw_val_tokens: int = 524_288,
+    fw_skillb_tokens: int = 1_048_576,
+    fw_skillb_val_tokens: int = 262_144,
+) -> Dict[str, Any]:
+    """Load real WikiText-103 + FineWeb-Edu (sample-10BT) with train-only BPE-8192 & disjoint evals.
+
+    Splits are strictly disjoint by document index:
+      - WikiText-103 train -> wt_train; WikiText-103 validation -> val_wt103
+      - FineWeb-Edu sample-10BT stream:
+          [0 .. train_docs) -> fw_train
+          [train_docs .. val_docs) -> val_fwedu (held-out FineWeb-Edu validation)
+          [val_docs .. skillb_docs) -> STEM/technical-filtered disjoint Skill-B train & val (for H7 LM test)
+    """
+    from datasets import load_dataset
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
+
+    # 1. Load WikiText-103
+    wt = load_dataset("Salesforce/wikitext", "wikitext-103-raw-v1")
+    wt_train_texts = [t for t in wt["train"]["text"] if t and t.strip()]
+    wt_val_texts = [t for t in wt["validation"]["text"] if t and t.strip()]
+
+    # 2. Stream FineWeb-Edu (sample-10BT) cleanly without downloading full 10B dataset
+    fw_stream = load_dataset("HuggingFaceFW/fineweb-edu", name="sample-10BT", split="train", streaming=True)
+    # Collect enough raw chars for ~44M train + ~0.5M val + STEM-filtered Skill-B (~4 chars/tok conservative)
+    target_fw_train_chars = int(max_fw_tokens * 4.6)
+    target_fw_val_chars = int(fw_val_tokens * 5.0)
+    target_skillb_train_chars = int(fw_skillb_tokens * 5.0)
+    target_skillb_val_chars = int(fw_skillb_val_tokens * 5.0)
+
+    fw_train_texts: List[str] = []
+    fw_val_texts: List[str] = []
+    skillb_train_texts: List[str] = []
+    skillb_val_texts: List[str] = []
+
+    c_tr = 0
+    c_va = 0
+    c_sb_tr = 0
+    c_sb_va = 0
+    post_val_scanned = 0
+    stem_markers = (
+        "theorem", "equation", "algorithm", "matrix", "derivative",
+        "integral", "polynomial", "eigenvalue", "quantum", "molecular",
+        "differential", "probability", "variance", "catalyst", "circuit",
+    )
+
+    for row in fw_stream:
+        txt = row.get("text", "")
+        if not txt or len(txt) < 120:
+            continue
+        if c_tr < target_fw_train_chars:
+            fw_train_texts.append(txt)
+            c_tr += len(txt)
+        elif c_va < target_fw_val_chars:
+            fw_val_texts.append(txt)
+            c_va += len(txt)
+        else:
+            # Disjoint technical/STEM subset for H7 LM micro-plasticity Skill-B
+            post_val_scanned += 1
+            low = txt[:1500].lower()
+            hits = sum(1 for kw in stem_markers if kw in low)
+            min_hits = 2 if post_val_scanned < 40_000 else 1
+            if hits >= min_hits or post_val_scanned > 100_000:
+                if c_sb_tr < target_skillb_train_chars:
+                    skillb_train_texts.append(txt)
+                    c_sb_tr += len(txt)
+                elif c_sb_va < target_skillb_val_chars:
+                    skillb_val_texts.append(txt)
+                    c_sb_va += len(txt)
+                else:
+                    break
+        if c_sb_va >= target_skillb_val_chars:
+            break
+
+    # 3. Fit deterministic ByteLevel BPE strictly on train splits ONLY (zero val/Skill-B leakage)
+    tok = Tokenizer(models.BPE(unk_token="<unk>"))
+    tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    tok.decoder = decoders.ByteLevel()
+    trainer = trainers.BpeTrainer(
+        vocab_size=vocab_size,
+        min_frequency=2,
+        special_tokens=["<unk>", "<eos>"],
+    )
+    tok_corpus = wt_train_texts[:60_000] + fw_train_texts[:15_000]
+    tok.train_from_iterator(tok_corpus, trainer=trainer)
+    eos_id = tok.token_to_id("<eos>")
+
+    def _encode_list(lines: List[str], cap: Optional[int]) -> np.ndarray:
+        ids: List[int] = []
+        chunk = 2048
+        for i in range(0, len(lines), chunk):
+            encs = tok.encode_batch(lines[i : i + chunk])
+            for e in encs:
+                ids.extend(e.ids)
+                ids.append(eos_id)
+                if cap is not None and len(ids) >= cap:
+                    return np.array(ids[:cap], dtype=np.int64)
+        return np.array(ids, dtype=np.int64)
+
+    wt_train_ids = _encode_list(wt_train_texts, cap=max_wt_tokens)
+    wt_val_ids = _encode_list(wt_val_texts, cap=None)
+    fw_train_ids = _encode_list(fw_train_texts, cap=max_fw_tokens)
+    fw_val_ids = _encode_list(fw_val_texts, cap=fw_val_tokens)
+    sb_train_ids = _encode_list(skillb_train_texts, cap=fw_skillb_tokens)
+    sb_val_ids = _encode_list(skillb_val_texts, cap=fw_skillb_val_tokens)
+
+    wt_train_ds = TokenStreamDataset(wt_train_ids, seq_len=seq_len, name="wikitext103:train")
+    fw_train_ds = TokenStreamDataset(fw_train_ids, seq_len=seq_len, name="fineweb_edu:train")
+    train_mix = MixedTokenStreamDataset([wt_train_ds, fw_train_ds], weights=[0.40, 0.60], name="scale2_wt103_fwedu_mix")
+
+    val_wt_ds = TokenStreamDataset(wt_val_ids, seq_len=seq_len, name="wikitext103:val")
+    val_fw_ds = TokenStreamDataset(fw_val_ids, seq_len=seq_len, name="fineweb_edu:val_disjoint")
+    sb_train_ds = TokenStreamDataset(sb_train_ids, seq_len=seq_len, name="fineweb_edu_stem:skillb_train")
+    sb_val_ds = TokenStreamDataset(sb_val_ids, seq_len=seq_len, name="fineweb_edu_stem:skillb_val")
+
+    info = {
+        "datasets": ["Salesforce/wikitext/wikitext-103-raw-v1", "HuggingFaceFW/fineweb-edu/sample-10BT"],
+        "vocab_size": tok.get_vocab_size(),
+        "seq_len": seq_len,
+        "mix_weights": {"wikitext103": 0.40, "fineweb_edu": 0.60},
+        "wt_train_tokens": wt_train_ds.n_tokens,
+        "fw_train_tokens": fw_train_ds.n_tokens,
+        "val_wt103_tokens": val_wt_ds.n_tokens,
+        "val_fwedu_tokens": val_fw_ds.n_tokens,
+        "skillb_train_tokens": sb_train_ds.n_tokens,
+        "skillb_val_tokens": sb_val_ds.n_tokens,
+        "val_wt103_sha256": val_wt_ds.sha256,
+        "val_fwedu_sha256": val_fw_ds.sha256,
+        "skillb_val_sha256": sb_val_ds.sha256,
+    }
+    return {
+        "train_mix": train_mix,
+        "val_wt103": val_wt_ds,
+        "val_fwedu": val_fw_ds,
+        "skillb_train": sb_train_ds,
+        "skillb_val": sb_val_ds,
+        "info": info,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Scale-2 Long-Range Multi-Hop & Associative Recall Suite (L = 256)           #
+# --------------------------------------------------------------------------- #
+
+TOK_TASK_ASSOC_LONG = 19
+TOK_FILL_BASE = 96   # 96..127 (32 distinct distractor/filler symbols)
+
+
+class LongRangeMultiHopGenerator(AlgorithmicMultiTaskGenerator):
+    """Scale-2 long-range multi-hop reasoning & associative recall generator up to L=256.
+
+    Task IDs:
+      1: B1_mod_easy       (1-hop modular arithmetic mod 23)
+      2: B1_mod_hard       (4/5-hop modular arithmetic mod 23)
+      3: B2_assoc_L256     (long-range associative KV recall across 160..240 tokens w/ distractors)
+      4: B2_3hop_long      (long-range 3-hop pointer chasing across 140..235 tokens w/ distractors)
+      5: B3_fact_kb        (512-fact parametric encyclopedic recall)
+      6: Skill-B           (disjoint relations + shifted affine cipher for H7 micro-plasticity)
+    """
+
+    def __init__(self, seq_len: int = 256, kb_seed: int = 2026) -> None:
+        if seq_len < 128:
+            raise ValueError(f"LongRangeMultiHopGenerator requires seq_len >= 128, got {seq_len}")
+        super().__init__(seq_len=seq_len, kb_seed=kb_seed)
+
+    def _make_long_assoc_recall(self, rng: np.random.Generator) -> Tuple[List[int], int]:
+        """Plant target (k*, v*) early in a long sequence (up to L=256) filled with distractors."""
+        n_pairs = min(24, N_ENTITIES)
+        keys = rng.choice(N_ENTITIES, size=n_pairs, replace=False)
+        vals = rng.integers(0, MOD_P, size=n_pairs)
+        target_slot = int(rng.integers(0, min(6, n_pairs)))  # Early position -> long recall distance!
+        q_key = int(keys[target_slot])
+        ans_val = int(vals[target_slot])
+
+        # Target total length between 0.65*L and 0.96*L (up to ~248 tokens at L=256)
+        max_body = self.seq_len - 5  # room for [TASK] + [QUERY, q_key, EQ]
+        target_body = int(rng.integers(int(0.65 * max_body), max_body))
+
+        seq = [TOK_TASK_ASSOC_LONG]
+        pair_budget = 2 * n_pairs
+        filler_budget = max(0, target_body - pair_budget)
+        for i in range(n_pairs):
+            seq.append(TOK_ENT_BASE + int(keys[i]))
+            seq.append(TOK_VAL_BASE + int(vals[i]))
+            if filler_budget > 0:
+                avg_gap = max(1, filler_budget // max(1, n_pairs - i))
+                n_fill = min(filler_budget, int(rng.integers(max(1, avg_gap - 2), avg_gap + 3)))
+                fill_toks = rng.integers(0, 32, size=n_fill)
+                seq.extend(int(TOK_FILL_BASE + f) for f in fill_toks)
+                filler_budget -= n_fill
+        seq.extend([TOK_QUERY, TOK_ENT_BASE + q_key, TOK_EQ])
+        return seq, TOK_VAL_BASE + ans_val
+
+    def _make_long_multihop_3hop(self, rng: np.random.Generator, hops: int = 3) -> Tuple[List[int], int]:
+        """Long-range 3-hop pointer chasing over 20-entity bijection spread up to L=256."""
+        n_pairs = 20
+        ents = rng.choice(N_ENTITIES, size=n_pairs, replace=False)
+        perm = rng.permutation(n_pairs)
+        mapping = {int(ents[i]): int(ents[perm[i]]) for i in range(n_pairs)}
+
+        max_body = self.seq_len - 6  # [TASK] ... [QUERY, q, DEPTH, EQ]
+        target_body = int(rng.integers(int(0.62 * max_body), max_body))
+        filler_budget = max(0, target_body - 2 * n_pairs)
+
+        seq = [TOK_TASK_MEM]
+        order = rng.permutation(n_pairs)
+        for step_i, idx in enumerate(order):
+            k = int(ents[idx])
+            v = mapping[k]
+            seq.append(TOK_ENT_BASE + k)
+            seq.append(TOK_ENT_BASE + v)
+            if filler_budget > 0:
+                avg_gap = max(1, filler_budget // max(1, n_pairs - step_i))
+                n_fill = min(filler_budget, int(rng.integers(max(1, avg_gap - 2), avg_gap + 3)))
+                fill_toks = rng.integers(0, 32, size=n_fill)
+                seq.extend(int(TOK_FILL_BASE + f) for f in fill_toks)
+                filler_budget -= n_fill
+
+        q = int(ents[int(rng.integers(0, n_pairs))])
+        cur = q
+        for _ in range(hops):
+            cur = mapping[cur]
+        seq.extend([TOK_QUERY, TOK_ENT_BASE + q, TOK_DEPTH_BASE + hops, TOK_EQ])
+        return seq, TOK_ENT_BASE + cur
+
+    def sample_anchor_batch(
+        self,
+        batch_size: int,
+        rng: np.random.Generator,
+        device: torch.device,
+    ) -> AlgoBatch:
+        examples: List[Tuple[List[int], int, int]] = []
+        for i in range(batch_size):
+            slot = i % 6
+            if slot == 0:
+                seq, ans = self._make_mod_chain(rng, depth=1)
+                examples.append((seq, ans, 1))
+            elif slot == 1:
+                depth = 4 if (i // 6) % 2 == 0 else 5
+                seq, ans = self._make_mod_chain(rng, depth=depth)
+                examples.append((seq, ans, 2))
+            elif slot == 2:
+                seq, ans = self._make_long_assoc_recall(rng)
+                examples.append((seq, ans, 3))
+            elif slot == 3:
+                seq, ans = self._make_long_multihop_3hop(rng, hops=3)
+                examples.append((seq, ans, 4))
+            else:
+                seq, ans = self._make_fact_recall(rng, skill_b=False)
+                examples.append((seq, ans, 5))
+        return self._pack_examples(examples, device=device)
+

@@ -1,0 +1,133 @@
+{
+  "phase": "phase3_local_cpu_sram_scale2",
+  "pytorch_imported": false,
+  "cpu_info": {
+    "cpu_model": "11th Gen Intel(R) Core(TM) i9-11900H @ 2.50GHz",
+    "l3_cache_reported": "24576 KB",
+    "n_cpus": 16,
+    "c11_compiler_flags": "gcc -O3 -march=native -shared -fPIC -std=c11 -Wall -Wextra -Werror",
+    "openblas_num_threads": "1",
+    "omp_num_threads": "1"
+  },
+  "binary_manifest": {
+    "binary_file": "hone_scale2_167bpw.hsram",
+    "binary_bytes": 33639504,
+    "binary_mib": 32.081,
+    "binary_sha256": "457ae4e378a3f498f470a1fe2105ffe5817772c3c797161cfa2d29138c0b13ad",
+    "load_and_sha_verify_ms": 38.22,
+    "accounting": {
+      "total_ternary_weights": 122159104,
+      "total_ternary_bytes": 24978368,
+      "total_ternary_mib": 23.821,
+      "realized_ternary_bpw": 1.6358,
+      "total_emb_weights": 8388608,
+      "total_emb_bytes": 8421376,
+      "total_emb_mib": 8.031,
+      "total_aux_bytes": 239760,
+      "overall_bpw": 2.0614
+    },
+    "full_model_bf16_mib": 249.0,
+    "full_model_fp32_mib": 498.0,
+    "compression_vs_bf16": 7.76,
+    "compression_vs_fp32": 15.52
+  },
+  "numerical_parity": {
+    "n_probed_layers": 10,
+    "max_layer_c11_abs_err": 1.073e-06,
+    "per_layer_c11_abs_err": {
+      "core.blocks.0.attn.wq": 8.345e-07,
+      "core.blocks.0.attn.wo": 1.49e-07,
+      "core.blocks.0.ffn.w_gate": 1.073e-06,
+      "core.blocks.0.ffn.w_down": 2.98e-07,
+      "core.blocks.5.attn.wo": 1.49e-07,
+      "core.blocks.5.ffn.w_down": 2.98e-07,
+      "core.memory.q_proj": 7.153e-07,
+      "core.memory.v_out": 7.153e-07,
+      "core.woodbury_ctx.wk": 5.96e-07,
+      "core.woodbury_ctx.wo": 8.941e-08
+    },
+    "e2e_c11_vs_pytorch_int8emb_max_err": 0.005427,
+    "e2e_c11_vs_pytorch_fp32_max_err": 0.05553,
+    "e2e_c11_vs_pytorch_fp32_mean_err": 0.00875,
+    "e2e_top1_token_agreement": 1.0,
+    "e2e_logit_cosine_similarity": 0.999984
+  },
+  "cpu_decode_throughput": {
+    "adaptive_early_exit": {
+      "early_exit": true,
+      "tokens_decoded": 16,
+      "total_time_s": 0.4562,
+      "ms_per_token": 28.51,
+      "tok_per_s": 35.07,
+      "mean_refinement_steps": 3.375
+    },
+    "full_depth": {
+      "early_exit": false,
+      "tokens_decoded": 16,
+      "total_time_s": 0.5279,
+      "ms_per_token": 33.0,
+      "tok_per_s": 30.31,
+      "mean_refinement_steps": 4.0
+    }
+  },
+  "scale2_core_bank_dram_benchmark": {
+    "n_core_blocks_benchmarked": 3,
+    "n_matrices": 21,
+    "total_weights": 30867456,
+    "passes": 8,
+    "ternary5_mib": 5.992,
+    "int8_mib": 29.536,
+    "bf16_mib": 58.875,
+    "fp32_mib": 117.75,
+    "dram_traffic_reduction_vs_fp32": 19.65,
+    "dram_traffic_reduction_vs_bf16": 9.83,
+    "dram_traffic_reduction_vs_int8": 4.93,
+    "ternary5_ms_per_pass": 1.958,
+    "blas_fp32_ms_per_pass": 5.587,
+    "int8_ref_ms_per_pass": 6.967,
+    "bf16_ms_per_pass": 12.248,
+    "fp32_ms_per_pass": 7.731,
+    "speedup_vs_fp32": 3.95,
+    "speedup_vs_blas_fp32": 2.85,
+    "speedup_vs_bf16": 6.25,
+    "speedup_vs_int8_ref": 3.56,
+    "ternary5_eff_gbps": 3.21,
+    "blas_fp32_eff_gbps": 22.1,
+    "fp32_eff_gbps": 15.97,
+    "checksums_guard": {
+      "ternary5": -5.481,
+      "fp32_c11": -5.481,
+      "fp32_blas": -5.481,
+      "bf16_c11": -5.44,
+      "int8_ref": -5.481
+    },
+    "note": "Subset bank benchmark (3 of 6 core blocks = 30.87M weights) so dense FP32/BF16 references fit inside local <300 MiB RAM budget while exceeding L3 cache. Whole-model footprint is reported separately in binary_manifest (32.08 MiB total = 23.82 MiB ternary + 8.03 MiB INT8 emb)."
+  },
+  "wishart_live_hot_swap": {
+    "available": true,
+    "patch_file": "hone_scale2_skillb_cal.wpatch",
+    "patch_file_sha256": "d11726b8517537fb4d441870c1d656aa523ace609119a53330c78b33ab687c3c",
+    "patch_bytes": 309173,
+    "patch_kib": 301.93,
+    "within_512kib": true,
+    "n_patched_layers": 12,
+    "payload_sha256": "0b2b17acc7bc2f3723b42068d1a158009a816c874184a1e5a3eff4fc5abd137b",
+    "hot_swap_ms_mean": 6.497,
+    "hot_swap_ms_min": 6.282,
+    "hot_swap_under_100ms": true,
+    "observed_max_leakage": 0.101954,
+    "observed_mean_leakage": 0.062634,
+    "live_logit_max_delta": 0.004228,
+    "clear_restore_max_err": 0.0,
+    "tamper_corrupt_envelope_rejected": true,
+    "tamper_payload_sha256_rejected": true,
+    "tamper_rejected": true
+  },
+  "local_ram_budget_receipt": {
+    "start_rss_mib": 31.6,
+    "after_load_rss_mib": 68.41,
+    "peak_hwm_mib": 211.89,
+    "rss_delta_mib": 180.29,
+    "strictly_under_300mib": true
+  }
+}

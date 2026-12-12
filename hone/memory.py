@@ -19,12 +19,13 @@ from __future__ import annotations
 import math
 from typing import Dict, Tuple
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 from .gauge import make_norm
-from .quant_sram import GaugeQuantLinear
+from .quant_sram import GaugeQuantLinear, quantize_ternary_ste
 
 
 class DecoupledAssociativeMemory(nn.Module):
@@ -36,11 +37,16 @@ class DecoupledAssociativeMemory(nn.Module):
         n_subkeys: int = 128,
         key_dim: int = 64,
         val_dim: int = 512,
+        n_heads: int = 1,
         top_k: int = 8,
         sub_top_k: int = 16,
         temperature: float = 12.0,
         gauge_mode: str = "sphere",
         use_sphere_norm: bool = True,
+        quant_mode: str = "none",
+        use_wishart_quant: bool = True,
+        wishart_a_rel: float = 0.05,
+        quantize_values: bool = False,
         eps: float = 1e-8,
     ) -> None:
         super().__init__()
@@ -51,14 +57,19 @@ class DecoupledAssociativeMemory(nn.Module):
         self.n_slots = n_subkeys * n_subkeys
         self.key_dim = key_dim
         self.val_dim = val_dim
+        self.n_heads = max(1, int(n_heads))
         self.sub_top_k = min(sub_top_k, n_subkeys)
         self.top_k = min(top_k, self.sub_top_k * self.sub_top_k)
         self.temperature = temperature
+        self.quant_mode = quant_mode
+        self.quantize_values = bool(quantize_values and quant_mode == "ternary")
         self.eps = eps
 
         self.norm = make_norm(d_model, use_sphere_norm=use_sphere_norm, eps=eps)
         self.q_proj = GaugeQuantLinear(
-            d_model, 2 * key_dim, bias=False, gauge_mode=gauge_mode, quant_mode="none", eps=eps
+            d_model, 2 * self.n_heads * key_dim, bias=False,
+            gauge_mode=gauge_mode, quant_mode=quant_mode,
+            use_wishart_quant=use_wishart_quant, wishart_a_rel=wishart_a_rel, eps=eps,
         )
         # Two spherical sub-key tables: K1, K2 in S^{key_dim - 1}
         self.k1 = nn.Parameter(torch.randn(n_subkeys, key_dim) / math.sqrt(float(key_dim)))
@@ -70,7 +81,9 @@ class DecoupledAssociativeMemory(nn.Module):
 
         if val_dim != d_model:
             self.v_out = GaugeQuantLinear(
-                val_dim, d_model, bias=False, gauge_mode=gauge_mode, quant_mode="none", eps=eps
+                val_dim, d_model, bias=False,
+                gauge_mode=gauge_mode, quant_mode=quant_mode,
+                use_wishart_quant=use_wishart_quant, wishart_a_rel=wishart_a_rel, eps=eps,
             )
         else:
             self.v_out = None
@@ -80,50 +93,82 @@ class DecoupledAssociativeMemory(nn.Module):
 
     def active_flops_per_token(self) -> int:
         """Exact active FLOPs per token (multiply-add = 2 FLOPs)."""
-        q_flops = 2 * self.d_model * (2 * self.key_dim)
-        subkey_flops = 2 * 2 * self.n_subkeys * self.key_dim
-        gather_flops = 2 * self.top_k * self.val_dim
+        q_flops = 2 * self.d_model * (2 * self.n_heads * self.key_dim)
+        subkey_flops = 2 * self.n_heads * 2 * self.n_subkeys * self.key_dim
+        gather_flops = 2 * self.n_heads * self.top_k * self.val_dim
         out_flops = (2 * self.val_dim * self.d_model) if self.v_out is not None else 0
         return q_flops + subkey_flops + gather_flops + out_flops
 
+    def export_quantized_values_numpy(self) -> Dict[str, np.ndarray]:
+        """Export row-wise ternary codes {-1,0,+1} + FP32 row scales for M x d_v value table."""
+        with torch.no_grad():
+            wf = self.values.weight.detach().float()
+            thresh = 0.7 * wf.abs().mean(dim=-1, keepdim=True).clamp_min(self.eps)
+            q_f = torch.where(wf > thresh, torch.ones_like(wf), torch.where(wf < -thresh, -torch.ones_like(wf), torch.zeros_like(wf)))
+            num = (wf * q_f).sum(dim=-1, keepdim=True)
+            den = q_f.pow(2).sum(dim=-1, keepdim=True).clamp_min(self.eps)
+            beta = (num / den).clamp_min(0.0).squeeze(-1)
+            return {
+                "codes": q_f.cpu().to(torch.int8).numpy().copy(),
+                "row_scale": beta.cpu().float().numpy().copy(),
+            }
+
     def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
-        """Query decoupled memory in O(sqrt(M)) per token.
-
-        Args:
-            x: [B, T, d_model]
-        Returns:
-            delta: [B, T, d_model] gated associative update
-            aux: diagnostics (mean_entropy, unique_slot_frac)
-        """
+        """Query decoupled memory in O(sqrt(M)) per token (supports H >= 1 parallel heads)."""
         orig_dtype = x.dtype
+        B, T, _ = x.shape
         h = self.norm(x)
-        q = self.q_proj(h).float()  # [B, T, 2 * d_k]
-        q1, q2 = q.chunk(2, dim=-1)
-
-        # Project queries and sub-keys onto S^{d_k - 1}
-        q1 = F.normalize(q1, p=2, dim=-1, eps=self.eps)
-        q2 = F.normalize(q2, p=2, dim=-1, eps=self.eps)
+        q_all = self.q_proj(h).float()  # [B, T, 2 * H * d_k]
         k1_u = F.normalize(self.k1.float(), p=2, dim=-1, eps=self.eps)
         k2_u = F.normalize(self.k2.float(), p=2, dim=-1, eps=self.eps)
 
-        # O(sqrt(M) * d_k) cosine similarities
-        s1 = torch.matmul(q1, k1_u.t())  # [B, T, S]
-        s2 = torch.matmul(q2, k2_u.t())  # [B, T, S]
+        if self.n_heads == 1:
+            q1, q2 = q_all.chunk(2, dim=-1)
+            q1 = F.normalize(q1, p=2, dim=-1, eps=self.eps)
+            q2 = F.normalize(q2, p=2, dim=-1, eps=self.eps)
+            s1 = torch.matmul(q1, k1_u.t())
+            s2 = torch.matmul(q2, k2_u.t())
+            top_s1, idx1 = torch.topk(s1, k=self.sub_top_k, dim=-1)
+            top_s2, idx2 = torch.topk(s2, k=self.sub_top_k, dim=-1)
+            cand_scores = (top_s1.unsqueeze(-1) + top_s2.unsqueeze(-2)).flatten(-2)
+            cand_indices = (idx1.unsqueeze(-1) * self.n_subkeys + idx2.unsqueeze(-2)).flatten(-2)
+            best_scores, best_pos = torch.topk(cand_scores, k=self.top_k, dim=-1)
+            slot_ids = torch.gather(cand_indices, dim=-1, index=best_pos)
+            weights = F.softmax(best_scores * self.temperature, dim=-1)
+            if self.quantize_values:
+                uniq_ids, inv_idx = torch.unique(slot_ids, return_inverse=True)
+                uniq_q, _, _ = quantize_ternary_ste(
+                    self.values(uniq_ids).float(), h_diag=None, use_wishart=False, eps=self.eps
+                )
+                gathered = uniq_q.to(orig_dtype)[inv_idx]
+            else:
+                gathered = self.values(slot_ids).to(orig_dtype)
+            out = (weights.to(orig_dtype).unsqueeze(-1) * gathered).sum(dim=-2).float()
+        else:
+            H = self.n_heads
+            q_mh = q_all.view(B, T, H, 2, self.key_dim)
+            q1 = F.normalize(q_mh[..., 0, :], p=2, dim=-1, eps=self.eps)  # [B, T, H, d_k]
+            q2 = F.normalize(q_mh[..., 1, :], p=2, dim=-1, eps=self.eps)
+            s1 = torch.matmul(q1, k1_u.t())  # [B, T, H, S]
+            s2 = torch.matmul(q2, k2_u.t())
+            top_s1, idx1 = torch.topk(s1, k=self.sub_top_k, dim=-1)
+            top_s2, idx2 = torch.topk(s2, k=self.sub_top_k, dim=-1)
+            cand_scores = (top_s1.unsqueeze(-1) + top_s2.unsqueeze(-2)).flatten(-2)
+            cand_indices = (idx1.unsqueeze(-1) * self.n_subkeys + idx2.unsqueeze(-2)).flatten(-2)
+            best_scores, best_pos = torch.topk(cand_scores, k=self.top_k, dim=-1)  # [B, T, H, K]
+            slot_ids = torch.gather(cand_indices, dim=-1, index=best_pos)
+            weights = F.softmax(best_scores * self.temperature, dim=-1)
+            if self.quantize_values:
+                uniq_ids, inv_idx = torch.unique(slot_ids, return_inverse=True)
+                uniq_q, _, _ = quantize_ternary_ste(
+                    self.values(uniq_ids).float(), h_diag=None, use_wishart=False, eps=self.eps
+                )
+                gathered = uniq_q.to(orig_dtype)[inv_idx]  # [B, T, H, K, d_v]
+            else:
+                gathered = self.values(slot_ids).to(orig_dtype)
+            # Mean across H heads preserves variance cleanly across arbitrary head counts
+            out = (weights.to(orig_dtype).unsqueeze(-1) * gathered).sum(dim=-2).mean(dim=-2).float()  # [B, T, d_v]
 
-        top_s1, idx1 = torch.topk(s1, k=self.sub_top_k, dim=-1)  # [B, T, ks]
-        top_s2, idx2 = torch.topk(s2, k=self.sub_top_k, dim=-1)  # [B, T, ks]
-
-        # Cartesian sum of top sub-key scores: [B, T, ks, ks] -> [B, T, ks*ks]
-        cand_scores = (top_s1.unsqueeze(-1) + top_s2.unsqueeze(-2)).flatten(-2)
-        cand_indices = (idx1.unsqueeze(-1) * self.n_subkeys + idx2.unsqueeze(-2)).flatten(-2)
-
-        best_scores, best_pos = torch.topk(cand_scores, k=self.top_k, dim=-1)  # [B, T, K]
-        slot_ids = torch.gather(cand_indices, dim=-1, index=best_pos)           # [B, T, K]
-
-        weights = F.softmax(best_scores * self.temperature, dim=-1)             # [B, T, K]
-        # Gather ONLY K rows per token from [M, d_v]
-        gathered = self.values(slot_ids).float()                                # [B, T, K, d_v]
-        out = (weights.unsqueeze(-1) * gathered).sum(dim=-2)                    # [B, T, d_v]
         if self.v_out is not None:
             out = self.v_out(out.to(orig_dtype)).float()
 
@@ -332,6 +377,9 @@ class WoodburyCausalContextLayer(nn.Module):
         rank: int = 0,
         gauge_mode: str = "sphere",
         use_sphere_norm: bool = True,
+        quant_mode: str = "none",
+        use_wishart_quant: bool = True,
+        wishart_a_rel: float = 0.05,
         eps: float = 1e-8,
     ) -> None:
         super().__init__()
@@ -342,10 +390,22 @@ class WoodburyCausalContextLayer(nn.Module):
         self.eps = eps
 
         self.norm = make_norm(d_model, use_sphere_norm=use_sphere_norm, eps=eps)
-        self.wk = GaugeQuantLinear(d_model, key_dim, bias=False, gauge_mode=gauge_mode, quant_mode="none", eps=eps)
-        self.wv = GaugeQuantLinear(d_model, key_dim, bias=False, gauge_mode=gauge_mode, quant_mode="none", eps=eps)
-        self.wq = GaugeQuantLinear(d_model, key_dim, bias=False, gauge_mode=gauge_mode, quant_mode="none", eps=eps)
-        self.wo = GaugeQuantLinear(key_dim, d_model, bias=False, gauge_mode=gauge_mode, quant_mode="none", init_scale=0.25, eps=eps)
+        self.wk = GaugeQuantLinear(
+            d_model, key_dim, bias=False, gauge_mode=gauge_mode, quant_mode=quant_mode,
+            use_wishart_quant=use_wishart_quant, wishart_a_rel=wishart_a_rel, eps=eps,
+        )
+        self.wv = GaugeQuantLinear(
+            d_model, key_dim, bias=False, gauge_mode=gauge_mode, quant_mode=quant_mode,
+            use_wishart_quant=use_wishart_quant, wishart_a_rel=wishart_a_rel, eps=eps,
+        )
+        self.wq = GaugeQuantLinear(
+            d_model, key_dim, bias=False, gauge_mode=gauge_mode, quant_mode=quant_mode,
+            use_wishart_quant=use_wishart_quant, wishart_a_rel=wishart_a_rel, eps=eps,
+        )
+        self.wo = GaugeQuantLinear(
+            key_dim, d_model, bias=False, gauge_mode=gauge_mode, quant_mode=quant_mode,
+            use_wishart_quant=use_wishart_quant, wishart_a_rel=wishart_a_rel, init_scale=0.25, eps=eps,
+        )
         self.res_gate = nn.Parameter(torch.tensor(0.25, dtype=torch.float32))
 
     def active_flops_per_token(self) -> int:
@@ -370,7 +430,7 @@ class WoodburyCausalContextLayer(nn.Module):
 
         # Exact streaming Sherman-Morrison Woodbury state in strict FP32 (disabled autocast
         # so BF16/FP16 AMP never downcasts matmul operands before torch.linalg.solve!).
-        chunk = 16 if T >= 32 else max(1, T // 4)
+        chunk = 32 if T >= 128 else (16 if T >= 32 else max(1, T // 4))
         dk = self.key_dim
         device = x.device
         with torch.amp.autocast(device_type=device.type, enabled=False):
