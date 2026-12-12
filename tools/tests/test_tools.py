@@ -2,8 +2,10 @@
 
     python3 -m unittest discover -s tools/tests -v
 """
+import hashlib
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -56,6 +58,190 @@ class SealTests(unittest.TestCase):
             doc.write_bytes(doc.read_bytes()[:40000])
             _, errors = verify_seal.verify(Path(d), Path(d) / "docs" / "SEALS.json")
             self.assertTrue(any("covers" in e for e in errors), errors)
+
+    def _git(self, repo: Path, *args: str) -> str:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return proc.stdout.strip()
+
+    def _init_git_repo(self, repo: Path) -> None:
+        self._git(repo, "init")
+        self._git(repo, "config", "user.email", "test@example.com")
+        self._git(repo, "config", "user.name", "Test")
+
+    def _make_seal(self, label: str, data: bytes, sealed_in: str) -> dict:
+        return {
+            "label": label,
+            "bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "sealed_in": sealed_in,
+        }
+
+    def test_repository_initial_ledger_anchors_to_base_history(self):
+        # Resolve the base commit before the ledger was introduced (the parent of the
+        # first commit that added docs/SEALS.json, or origin/main when available).
+        proc = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-list", "--reverse", "HEAD", "--", "docs/SEALS.json"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        first_ledger_commit = proc.stdout.splitlines()[0].strip()
+        base_ref = self._git(ROOT, "rev-parse", f"{first_ledger_commit}^")
+        lines, errors = verify_seal.verify(
+            ROOT, ROOT / "docs" / "SEALS.json", strict=True, base_ref=base_ref
+        )
+        self.assertEqual(errors, [])
+        self.assertTrue(any("6de7e6f" in ln for ln in lines), lines)
+        self.assertTrue(any("5309587" in ln for ln in lines), lines)
+
+    def test_base_ref_rejects_simultaneous_text_and_ledger_rewrite_in_subsequent_pr(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            self._init_git_repo(repo)
+            (repo / "docs").mkdir()
+            v1 = b"section 1 original\n"
+            (repo / "docs" / "PREREGISTRATION.md").write_bytes(v1)
+            self._git(repo, "add", "docs/PREREGISTRATION.md")
+            self._git(repo, "commit", "-m", "v1")
+            c1 = self._git(repo, "rev-parse", "--short=7", "HEAD")
+
+            ledger = {
+                "schema": "hone-seals-v1",
+                "files": {
+                    "docs/PREREGISTRATION.md": [
+                        self._make_seal("Base", v1, f"commit {c1}"),
+                    ]
+                },
+            }
+            (repo / "docs" / "SEALS.json").write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+            self._git(repo, "add", "docs/SEALS.json")
+            self._git(repo, "commit", "-m", "add ledger")
+            trusted_base = self._git(repo, "rev-parse", "HEAD")
+
+            # Tamper with sealed text AND rewrite the ledger digest together.
+            v1_tampered = b"section 1 TAMPERED\n"
+            (repo / "docs" / "PREREGISTRATION.md").write_bytes(v1_tampered)
+            tampered_ledger = {
+                "schema": "hone-seals-v1",
+                "files": {
+                    "docs/PREREGISTRATION.md": [
+                        self._make_seal("Base", v1_tampered, "rewritten"),
+                    ]
+                },
+            }
+            (repo / "docs" / "SEALS.json").write_text(
+                json.dumps(tampered_ledger, indent=2), encoding="utf-8"
+            )
+            # Without --base-ref the self-consistent tamper passes; with --base-ref it fails.
+            _, self_errors = verify_seal.verify(repo, repo / "docs" / "SEALS.json", strict=True)
+            self.assertEqual(self_errors, [])
+            _, base_errors = verify_seal.verify(
+                repo, repo / "docs" / "SEALS.json", strict=True, base_ref=trusted_base
+            )
+            self.assertTrue(any("BROKEN" in e for e in base_errors), base_errors)
+            self.assertTrue(any("append-only" in e for e in base_errors), base_errors)
+
+            # Restoring sealed prefix and appending Addendum B + a new ledger entry passes.
+            v2 = v1 + b"addendum B\n"
+            (repo / "docs" / "PREREGISTRATION.md").write_bytes(v2)
+            appended_ledger = {
+                "schema": "hone-seals-v1",
+                "files": {
+                    "docs/PREREGISTRATION.md": [
+                        self._make_seal("Base", v1, f"commit {c1}"),
+                        self._make_seal("Addendum B", v2, "the commit that adds Addendum B"),
+                    ]
+                },
+            }
+            (repo / "docs" / "SEALS.json").write_text(
+                json.dumps(appended_ledger, indent=2), encoding="utf-8"
+            )
+            _, ok_errors = verify_seal.verify(
+                repo, repo / "docs" / "SEALS.json", strict=True, base_ref=trusted_base
+            )
+            self.assertEqual(ok_errors, [])
+
+    def test_initial_ledger_rejects_rewritten_historical_text_or_dropped_anchor(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            self._init_git_repo(repo)
+            (repo / "docs").mkdir()
+            v1 = b"base preregistration text\n"
+            (repo / "docs" / "PREREGISTRATION.md").write_bytes(v1)
+            self._git(repo, "add", "docs/PREREGISTRATION.md")
+            self._git(repo, "commit", "-m", "base")
+            c1 = self._git(repo, "rev-parse", "--short=7", "HEAD")
+
+            v2 = v1 + b"addendum A text\n"
+            (repo / "docs" / "PREREGISTRATION.md").write_bytes(v2)
+            self._git(repo, "add", "docs/PREREGISTRATION.md")
+            self._git(repo, "commit", "-m", "addendum A")
+            c2 = self._git(repo, "rev-parse", "--short=7", "HEAD")
+            trusted_base = self._git(repo, "rev-parse", "HEAD")
+
+            # Tamper with v1 bytes while introducing the first ledger with matching forged digests.
+            v2_tampered = b"BASE preregistration text\naddendum A text\n"
+            (repo / "docs" / "PREREGISTRATION.md").write_bytes(v2_tampered)
+            forged_ledger = {
+                "schema": "hone-seals-v1",
+                "files": {
+                    "docs/PREREGISTRATION.md": [
+                        self._make_seal("Base", v2_tampered[: len(v1)], f"commit {c1}"),
+                        self._make_seal("Addendum A", v2_tampered, f"commit {c2}"),
+                    ]
+                },
+            }
+            (repo / "docs" / "SEALS.json").write_text(
+                json.dumps(forged_ledger, indent=2), encoding="utf-8"
+            )
+            _, tamper_errors = verify_seal.verify(
+                repo, repo / "docs" / "SEALS.json", strict=True, base_ref=trusted_base
+            )
+            self.assertTrue(any("historical version" in e for e in tamper_errors), tamper_errors)
+
+            # Even with intact bytes, omitting the earlier historical version c1 from the initial ledger fails.
+            (repo / "docs" / "PREREGISTRATION.md").write_bytes(v2)
+            missing_anchor = {
+                "schema": "hone-seals-v1",
+                "files": {
+                    "docs/PREREGISTRATION.md": [
+                        self._make_seal("Addendum A", v2, f"commit {c2}"),
+                    ]
+                },
+            }
+            (repo / "docs" / "SEALS.json").write_text(
+                json.dumps(missing_anchor, indent=2), encoding="utf-8"
+            )
+            _, missing_errors = verify_seal.verify(
+                repo, repo / "docs" / "SEALS.json", strict=True, base_ref=trusted_base
+            )
+            self.assertTrue(any("missing anchor seal" in e for e in missing_errors), missing_errors)
+
+            # Anchoring both historical commits + appending Addendum B passes cleanly.
+            v3 = v2 + b"addendum B text\n"
+            (repo / "docs" / "PREREGISTRATION.md").write_bytes(v3)
+            good_ledger = {
+                "schema": "hone-seals-v1",
+                "files": {
+                    "docs/PREREGISTRATION.md": [
+                        self._make_seal("Base", v1, f"commit {c1}"),
+                        self._make_seal("Addendum A", v2, f"commit {c2}"),
+                        self._make_seal("Addendum B", v3, "the commit that adds Addendum B"),
+                    ]
+                },
+            }
+            (repo / "docs" / "SEALS.json").write_text(
+                json.dumps(good_ledger, indent=2), encoding="utf-8"
+            )
+            _, ok_errors = verify_seal.verify(
+                repo, repo / "docs" / "SEALS.json", strict=True, base_ref=trusted_base
+            )
+            self.assertEqual(ok_errors, [])
 
 
 class GateRegistryTests(unittest.TestCase):
@@ -158,7 +344,8 @@ class GateEvaluationTests(unittest.TestCase):
 
     def test_h11_traffic_threshold_depends_on_scale(self):
         h11_8x = {
-            "val_ppl_loss_pct_vs_dense_core": 1.0,
+            "val_ppl_loss_pct_vs_iso_flop_dense_core": 1.0,
+            "val_ppl_loss_pct_vs_full_dense_core": 1.0,
             "beats_iso_param_lowrank_or_pruned_null": True,
             "rel_ppl_gain_pct_vs_lowrank_null": 6.0,
             "weight_traffic_reduction_x": 8.0,
@@ -176,6 +363,33 @@ class GateEvaluationTests(unittest.TestCase):
         h11_16x = dict(h11_8x, weight_traffic_reduction_x=16.0)
         r_s2_pass = _run({"H11": {"metrics": h11_16x}}, seeds=3, scale="scale2")["results"]["H11"]
         self.assertEqual((r_s2_pass["verdict"], r_s2_pass["promotion"]), ("PROMOTED", "MET"))
+
+    def test_h11_separates_iso_flop_kill_and_full_dense_promotion_controls(self):
+        iso_only = {
+            "val_ppl_loss_pct_vs_iso_flop_dense_core": 1.0,
+            "beats_iso_param_lowrank_or_pruned_null": True,
+            "rel_ppl_gain_pct_vs_lowrank_null": 6.0,
+            "weight_traffic_reduction_x": 8.0,
+        }
+        r_iso = _run({"H11": {"metrics": iso_only}}, seeds=5, scale="scale1")["results"]["H11"]
+        self.assertEqual(
+            (r_iso["verdict"], r_iso["kill_gate"], r_iso["promotion"]),
+            ("NOT_KILLED_PROMOTION_UNTESTED", "CLEAR", "UNTESTED"),
+        )
+        self.assertEqual(r_iso["promotion_metrics_missing"], ["val_ppl_loss_pct_vs_full_dense_core"])
+
+        full_only = {
+            "val_ppl_loss_pct_vs_full_dense_core": 1.0,
+            "beats_iso_param_lowrank_or_pruned_null": True,
+            "rel_ppl_gain_pct_vs_lowrank_null": 6.0,
+            "weight_traffic_reduction_x": 8.0,
+        }
+        r_full = _run({"H11": {"metrics": full_only}}, seeds=5, scale="scale1")["results"]["H11"]
+        self.assertEqual(
+            (r_full["verdict"], r_full["kill_gate"], r_full["promotion"]),
+            ("NOT_TESTED_AS_REGISTERED", "UNTESTED", "MET"),
+        )
+        self.assertEqual(r_full["kill_metrics_missing"], ["val_ppl_loss_pct_vs_iso_flop_dense_core"])
 
     def test_nonfinite_and_unknown_scale_are_rejected(self):
         with self.assertRaises(ValueError):
@@ -200,8 +414,12 @@ class GateEvaluationTests(unittest.TestCase):
         rep = gate_check.evaluate(GATES, pilot)
         self.assertTrue(rep["provisional"])
         met = sorted(h for h, r in rep["results"].items() if r["verdict"] == "KILL_GATE_MET")
-        self.assertEqual(met, ["H11", "H3", "H5", "H7"])
+        self.assertEqual(met, ["H7"])
         self.assertEqual(rep["results"]["H2"]["promotion"], "NOT_MET")
+        for hid in ("H3", "H5", "H11"):
+            self.assertEqual(rep["results"][hid]["verdict"], "NOT_TESTED_AS_REGISTERED", hid)
+            self.assertEqual(rep["results"][hid]["kill_gate"], "UNTESTED", hid)
+            self.assertTrue(rep["results"][hid]["notes"], hid)
         self.assertNotIn("PROMOTED", {r["verdict"] for r in rep["results"].values()})
         self.assertIn("| H7 | KILL_GATE_MET |", gate_check.to_markdown(rep))
 

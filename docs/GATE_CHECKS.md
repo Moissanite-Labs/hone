@@ -7,7 +7,7 @@
 | File | Role |
 | :--- | :--- |
 | `docs/SEALS.json` | Byte length and SHA-256 of each sealed prefix of the pre-registration. |
-| `tools/verify_seal.py` | Recomputes the digests. Fails on any change inside sealed text. `--strict` also fails when text has been appended without a seal entry. |
+| `tools/verify_seal.py` | Recomputes the digests. Fails on any change inside sealed text. `--strict` rejects unsealed tails, and `--base-ref <git-ref>` checks against the trusted base ledger (enforcing append-only entries) or anchors an initial ledger to committed historical versions. |
 | `prereg/gates_h1_h14.json` | The fourteen gates as thresholds on named metrics, with the sealed wording beside each. |
 | `tools/gate_check.py` | Scores a measurements file against the registry. |
 | `prereg/examples/pilot_2026-12-10.json` | A worked example: the single-seed pilot numbers reported in PR #4. |
@@ -22,7 +22,7 @@ Choices made in the transcription that a reader may want to check:
 - A kill gate written "A or B" becomes two conditions, either of which meets the gate. A gate written "fails to beat X by ≥ t" becomes `delta < t`.
 - A promotion criterion written "A and B" becomes conditions that must all hold. `p_holm < 0.05` is a condition wherever the sealed text names $p_{\mathrm{Holm}}$.
 - Conditions the text ties to a setting carry it in the metric name, for example `ppl_gap_pct_vs_full_bptt_at_K_ge_8` and `ppl_degradation_pct_vs_fp16_at_2p1_2p6_bpw`. A number measured in a different setting is not that metric and should be left out.
-- `H11` selects its traffic threshold by scale (`4×` at `scale1`, `16×` at `scale2`) via `value_by_scale`.
+- `H11` uses separate metric keys for its two dense controls (`val_ppl_loss_pct_vs_iso_flop_dense_core` for the kill gate and `val_ppl_loss_pct_vs_full_dense_core` for promotion) and selects its traffic threshold by scale (`4×` at `scale1`, `16×` at `scale2`) via `value_by_scale`.
 - `H1–H14` only. The `H15–H23` gates of Addendum A are not transcribed yet.
 
 ## Measurements file
@@ -63,4 +63,4 @@ A run with fewer seeds than registered (5 at Scale-1, 3 at Scale-2) is marked **
 
 ## The worked example
 
-`prereg/examples/pilot_2026-12-10.json` holds values derived from `benchmarks/results_scale1_dec10.json` as it stands in PR #4 (commit `17528ad`): one seed, 19.66M training tokens per language-model arm. Each entry's note gives the arithmetic. On those numbers the registered kill conditions for `H3`, `H5`, `H7` and `H11` are met, the `H2` promotion criterion is not met, and the remaining gates have no measurement in the registered form. The run is provisional, so this is a statement about what the pilot numbers imply, not a ruling on the hypotheses.
+`prereg/examples/pilot_2026-12-10.json` holds values derived from `benchmarks/results_scale1_dec10.json` as it stands in PR #4 (commit `17528ad`): one seed, 19.66M training tokens per language-model arm. Each entry's note gives the arithmetic. Nonconforming measurements (unmatched-accuracy `H3` FLOPs, identical-loss Suite B `H5` accuracy, and non-iso-FLOP `H11` dense comparison) stay in notes and are omitted from registered metrics. On the conforming numbers the registered kill condition for `H7` is met, the `H2` promotion criterion is not met, and `H3`, `H5`, `H11` and the remaining gates report `NOT_TESTED_AS_REGISTERED`. The run is provisional, so this is a statement about what the pilot numbers imply, not a ruling on the hypotheses.

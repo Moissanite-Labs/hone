@@ -465,7 +465,7 @@
       "promotion_text": "Within $\\le 1.5\\%$ PPL of full dense core while beating iso-parameter low-rank null by $\\ge 5\\%$ relative PPL and cutting weight DRAM traffic $\\ge 4\\times$ at Scale-1 ($\\ge 16\\times$ at Scale-2).",
       "kill": [
         {
-          "metric": "val_ppl_loss_pct_vs_dense_core",
+          "metric": "val_ppl_loss_pct_vs_iso_flop_dense_core",
           "op": ">",
           "value": 2.5,
           "desc": "validation perplexity relative to the iso-FLOP dense core, percent worse"
@@ -479,7 +479,7 @@
       ],
       "promotion": [
         {
-          "metric": "val_ppl_loss_pct_vs_dense_core",
+          "metric": "val_ppl_loss_pct_vs_full_dense_core",
           "op": "<=",
           "value": 1.5,
           "desc": "perplexity relative to the full dense core, percent worse"
