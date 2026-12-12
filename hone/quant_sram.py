@@ -7,7 +7,7 @@ Implements:
     Supports matched un-gauged Euclidean quantization null (gauge_mode="euclidean",
     use_wishart_quant=False) for direct controlled ablation.
 - HoneSRAMKernel:
-    JIT-compiles csrc/hone_sram_lut.c via `gcc -O3 -march=native -shared -fPIC -std=c11`
+    JIT-compiles packaged hone/csrc/hone_sram_lut.c via `gcc -O3 -march=native -shared -fPIC -std=c11`
     into a temporary cache directory (no .so committed to git) and exposes exact C11
     1.60-bpw ternary LUT, 2.00-bpw spherical Q2 LUT, 4.00-bpw Q4, BF16, and FP32 matvecs.
 """
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+from importlib import resources as importlib_resources
 import os
 import subprocess
 import tempfile
@@ -286,44 +287,61 @@ _C_LIB_CACHE: Optional[ctypes.CDLL] = None
 
 
 def _c_source_path() -> Path:
-    return Path(__file__).resolve().parent.parent / "csrc" / "hone_sram_lut.c"
+    return Path(__file__).resolve().parent / "csrc" / "hone_sram_lut.c"
+
+
+def _read_c_source_bytes() -> bytes:
+    """Read the packaged C11 SRAM kernel source from the installed `hone` package."""
+    try:
+        res = importlib_resources.files("hone").joinpath("csrc", "hone_sram_lut.c")
+        return res.read_bytes()
+    except (FileNotFoundError, ModuleNotFoundError, TypeError):
+        src = _c_source_path()
+        if not src.exists():
+            raise FileNotFoundError(f"Packaged C11 SRAM kernel source missing: {src}")
+        return src.read_bytes()
 
 
 def load_sram_c_lib(force_rebuild: bool = False) -> ctypes.CDLL:
-    """JIT-compile and load csrc/hone_sram_lut.c into a temp cache (~50 ms)."""
+    """JIT-compile and load packaged hone/csrc/hone_sram_lut.c into a temp cache (~50 ms)."""
     global _C_LIB_CACHE
     if _C_LIB_CACHE is not None and not force_rebuild:
         return _C_LIB_CACHE
 
-    src = _c_source_path()
-    if not src.exists():
-        raise FileNotFoundError(f"C11 SRAM kernel source missing: {src}")
-
-    src_bytes = src.read_bytes()
+    src_bytes = _read_c_source_bytes()
     src_hash = hashlib.sha256(src_bytes).hexdigest()[:16]
     cache_dir = Path(tempfile.gettempdir()) / "hone_c11_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     so_path = cache_dir / f"libhone_sram_{src_hash}.so"
 
     if force_rebuild or not so_path.exists():
+        # Materialize the packaged source into cache_dir so builds work from unpacked or zipped wheels.
+        staged_src = cache_dir / f"hone_sram_lut_{src_hash}_{os.getpid()}.c"
+        staged_src.write_bytes(src_bytes)
         tmp_so = cache_dir / f"libhone_sram_{src_hash}_{os.getpid()}.so"
-        cmd = [
-            "gcc", "-O3", "-march=native", "-shared", "-fPIC", "-std=c11",
-            "-Wall", "-Wextra", "-Werror",
-            str(src), "-o", str(tmp_so), "-lm",
-        ]
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if res.returncode != 0:
-            # Fallback without -march=native on heterogeneous/restricted builders
-            cmd_fb = [
-                "gcc", "-O3", "-shared", "-fPIC", "-std=c11",
-                "-Wall", "-Wextra",
-                str(src), "-o", str(tmp_so), "-lm",
+        try:
+            cmd = [
+                "gcc", "-O3", "-march=native", "-shared", "-fPIC", "-std=c11",
+                "-Wall", "-Wextra", "-Werror",
+                str(staged_src), "-o", str(tmp_so), "-lm",
             ]
-            res2 = subprocess.run(cmd_fb, capture_output=True, text=True, check=False)
-            if res2.returncode != 0:
-                raise RuntimeError(f"C11 compilation failed:\n{res.stderr}\n{res2.stderr}")
-        os.replace(tmp_so, so_path)
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                # Fallback without -march=native on heterogeneous/restricted builders
+                cmd_fb = [
+                    "gcc", "-O3", "-shared", "-fPIC", "-std=c11",
+                    "-Wall", "-Wextra",
+                    str(staged_src), "-o", str(tmp_so), "-lm",
+                ]
+                res2 = subprocess.run(cmd_fb, capture_output=True, text=True, check=False)
+                if res2.returncode != 0:
+                    raise RuntimeError(f"C11 compilation failed:\n{res.stderr}\n{res2.stderr}")
+            os.replace(tmp_so, so_path)
+        finally:
+            try:
+                staged_src.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     lib = ctypes.CDLL(str(so_path))
     _configure_ctypes_signatures(lib)

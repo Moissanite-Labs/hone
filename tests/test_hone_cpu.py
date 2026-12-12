@@ -11,7 +11,11 @@ from __future__ import annotations
 import json
 import os
 import resource
+import shutil
+import subprocess
 import sys
+import tempfile
+import zipfile
 import zlib
 from pathlib import Path
 from typing import Callable, List, Tuple
@@ -180,9 +184,89 @@ def test_h3_h4_adaptive_vs_fixed_depth() -> None:
     _check(torch.isfinite(logits_ee).all().item(), "Early-exit eval produced non-finite logits")
     _check(1.0 <= float(aux_ee["mean_steps"].item()) <= float(cfg_adapt.k_max), "Early-exit steps out of bounds")
 
-    # Fixed null uses exact k_fixed
+    # Fixed null uses exact k_fixed for both expected and executed steps
     _, aux_f = m_fixed(ids)
     _check(abs(float(aux_f["mean_steps"].item()) - float(cfg_fixed.k_fixed)) < 1e-6, "Fixed null mean_steps != k_fixed")
+    _check(abs(float(aux_f["executed_steps"].item()) - float(cfg_fixed.k_fixed)) < 1e-6, "Fixed null executed_steps != k_fixed")
+
+    # Adaptive with early_exit_eval=False executes ALL k_max steps even when expected halt depth < k_max
+    with torch.no_grad():
+        _, aux_dense = m_adapt(ids, early_exit_eval=False)
+    _check(
+        abs(float(aux_dense["executed_steps"].item()) - float(cfg_adapt.k_max)) < 1e-6,
+        f"early_exit_eval=False must report executed_steps == k_max ({cfg_adapt.k_max}), got {aux_dense['executed_steps'].item()}",
+    )
+    _check(
+        float(aux_dense["mean_steps"].item()) < float(cfg_adapt.k_max),
+        "Expected halt depth should remain distinct from dense executed_steps",
+    )
+
+
+def test_wheel_packages_c_kernel_outside_checkout() -> None:
+    """Build a PEP-517 wheel in a temp copy, unpack it outside the checkout, and verify HoneSRAMKernel()."""
+    repo_root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        src_dir = tmp_path / "src"
+        wheel_dir = tmp_path / "wheelhouse"
+        site_dir = tmp_path / "site"
+        src_dir.mkdir()
+        wheel_dir.mkdir()
+        site_dir.mkdir()
+        for fname in ("pyproject.toml", "README.md"):
+            shutil.copy2(repo_root / fname, src_dir / fname)
+        for dname in ("hone", "benchmarks"):
+            shutil.copytree(
+                repo_root / dname,
+                src_dir / dname,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info"),
+            )
+        build_cmd = (
+            "from setuptools import build_meta\n"
+            f"whl = build_meta.build_wheel({str(wheel_dir)!r})\n"
+            "print(whl)\n"
+        )
+        res_build = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", build_cmd],
+            cwd=str(src_dir),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        _check(res_build.returncode == 0, f"Wheel build failed:\n{res_build.stdout}\n{res_build.stderr}")
+        wheels = list(wheel_dir.glob("hone_engine-*.whl"))
+        _check(len(wheels) == 1, f"Expected 1 built wheel, found {wheels}")
+        with zipfile.ZipFile(wheels[0]) as zf:
+            names = zf.namelist()
+            _check("hone/csrc/hone_sram_lut.c" in names, f"C kernel source missing from wheel: {names}")
+            zf.extractall(site_dir)
+        # Import strictly from the unpacked wheel outside the repo checkout and construct HoneSRAMKernel()
+        probe = (
+            "import sys, numpy as np\n"
+            f"sys.path.insert(0, {str(site_dir)!r})\n"
+            "import hone\n"
+            "from hone.quant_sram import HoneSRAMKernel\n"
+            f"assert str(hone.__file__).startswith({str(site_dir)!r}), hone.__file__\n"
+            "k = HoneSRAMKernel(force_rebuild=True)\n"
+            "q = np.array([[1, -1, 0, 1, -1, 1, 0, -1]], dtype=np.int8)\n"
+            "s = np.array([0.5], dtype=np.float32)\n"
+            "x = np.arange(1, 9, dtype=np.float32)\n"
+            "y = k.ternary_matvec(k.pack_ternary_5(q), s, x, 8)\n"
+            "ref = (q.astype(np.float32) @ x) * s\n"
+            "assert np.allclose(y, ref, atol=1e-6), (y, ref)\n"
+        )
+        env = dict(os.environ)
+        env["CUDA_VISIBLE_DEVICES"] = ""
+        env.pop("PYTHONPATH", None)
+        res = subprocess.run(
+            [sys.executable, "-I", "-B", "-W", "error", "-c", probe],
+            cwd=str(tmp_path),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        _check(res.returncode == 0, f"Wheel HoneSRAMKernel smoke test failed:\n{res.stdout}\n{res.stderr}")
 
 
 def test_h5_surprise_mdl_objective() -> None:
@@ -569,16 +653,27 @@ def test_h8_woodbury_context_compiler_and_phase2_hooks() -> None:
     y_bf.float().pow(2).mean().backward()
     _check(x_bf.grad is not None and torch.isfinite(x_bf.grad).all().item(), "WoodburyCausalContextLayer BF16 grad failed")
 
-    # H9 Multigrid exact adjointness <R x, y> == <x, P y> and R P = I
-    mg = MultigridHierarchyHook(stride=2)
-    xf = torch.randn(2, 16, 32, dtype=torch.float64)
-    yc = torch.randn(2, 8, 32, dtype=torch.float64)
-    rx, orig_len = mg.restrict(xf)
-    py = mg.prolong(yc, orig_len)
-    adj_err = abs(float((rx * yc).sum().item()) - float((xf * py).sum().item()))
-    _check(adj_err < 1e-12, f"H9 Multigrid adjointness violated: err={adj_err}")
-    rp_err = float((mg.restrict(py)[0] - yc).abs().max().item())
-    _check(rp_err < 1e-12, f"H9 Multigrid isometry R P = I violated: err={rp_err}")
+    # H9 Multigrid exact adjointness <R x, y> == <x, P y> and R P = I for even AND odd/partial lengths
+    for stride in (2, 3, 4):
+        mg = MultigridHierarchyHook(stride=stride)
+        for fine_len in (1, 2, 3, 5, 7, 16):
+            tc = (fine_len + stride - 1) // stride
+            xf = torch.randn(2, fine_len, 16, dtype=torch.float64)
+            yc = torch.randn(2, tc, 16, dtype=torch.float64)
+            rx, orig_len = mg.restrict(xf)
+            _check(orig_len == fine_len and rx.shape == (2, tc, 16), f"H9 shape mismatch stride={stride} T={fine_len}")
+            py = mg.prolong(yc, orig_len)
+            _check(py.shape == xf.shape, f"H9 prolong shape mismatch stride={stride} T={fine_len}")
+            adj_err = abs(float((rx * yc).sum().item()) - float((xf * py).sum().item()))
+            _check(adj_err < 1e-12, f"H9 Multigrid adjointness violated (stride={stride}, T={fine_len}): err={adj_err}")
+            rp_err = float((mg.restrict(py)[0] - yc).abs().max().item())
+            _check(rp_err < 1e-12, f"H9 Multigrid isometry R P = I violated (stride={stride}, T={fine_len}): err={rp_err}")
+    # Explicit reviewer regression case: fine length 3, stride 2, R(P([1, 2])) == [1, 2]
+    mg2 = MultigridHierarchyHook(stride=2)
+    y_odd = torch.tensor([[[1.0], [2.0]]], dtype=torch.float64)
+    p_odd = mg2.prolong(y_odd, orig_len=3)
+    rp_odd, _ = mg2.restrict(p_odd)
+    _check(float((rp_odd - y_odd).abs().max().item()) < 1e-12, f"H9 odd-length R(P([1,2])) != [1,2]: {rp_odd}")
 
     # H10 DataGaugeQuotient exact sign & positive/negative scale invariance pi_G(c * x) == pi_G(x)
     dgq = DataGaugeQuotientTransform(eps=1e-12)
@@ -596,6 +691,7 @@ def main() -> None:
         ("H3_H4_adaptive_vs_fixed_depth", test_h3_h4_adaptive_vs_fixed_depth),
         ("H5_surprise_mdl_objective", test_h5_surprise_mdl_objective),
         ("H6_quant_and_c11_sram_parity", test_h6_quant_and_c11_sram_parity),
+        ("Wheel_c11_sram_packaging", test_wheel_packages_c_kernel_outside_checkout),
         ("H7_wishart_orthogonality_and_controls", test_h7_wishart_orthogonality_and_controls),
         ("H11_butterfly_exact_orthogonality", test_h11_butterfly_exact_orthogonality),
         ("H12_delta_sparse_and_H13_proximal", test_h12_delta_sparse_and_h13_proximal_projection),

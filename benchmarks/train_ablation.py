@@ -131,6 +131,7 @@ def eval_lm(
     model.eval()
     total_ce = 0.0
     total_steps = 0.0
+    total_executed_steps = 0.0
     total_active_frac = 0.0
     active_per_step_acc: Optional[np.ndarray] = None
     total_prox_before = 0.0
@@ -143,6 +144,8 @@ def eval_lm(
             _, metrics = compute_hone_loss(logits, y, aux, cfg)
         total_ce += float(metrics["raw_ce"].item())
         total_steps += float(metrics["mean_steps"].item())
+        exec_k = float(aux["executed_steps"].item()) if (aux is not None and "executed_steps" in aux) else float(metrics["mean_steps"].item())
+        total_executed_steps += exec_k
         if "delta_active_mean" in aux:
             total_active_frac += float(aux["delta_active_mean"].item())
         if "delta_active_per_step" in aux:
@@ -155,10 +158,14 @@ def eval_lm(
         n_batches += 1
     model.train(was_training)
     mean_ce = total_ce / float(max(1, n_batches))
+    exp_steps = round(total_steps / float(max(1, n_batches)), 4)
+    exec_steps = round(total_executed_steps / float(max(1, n_batches)), 4)
     out: Dict[str, Any] = {
         "val_ce": round(mean_ce, 5),
         "val_ppl": round(math.exp(min(mean_ce, 20.0)), 4),
-        "val_mean_steps": round(total_steps / float(max(1, n_batches)), 4),
+        "val_expected_steps": exp_steps,
+        "val_mean_steps": exp_steps,
+        "val_executed_steps": exec_steps,
     }
     if active_per_step_acc is not None:
         per_step = [round(float(v / float(max(1, n_batches))), 4) for v in active_per_step_acc]
@@ -245,7 +252,9 @@ def train_lm_arm(
         isinstance(model, HoneModel) and cfg.adaptive_depth
     ) else val_std
 
-    realized_profile = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=val_std["val_mean_steps"])
+    executed_profile = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=val_std["val_executed_steps"])
+    expected_profile = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=val_std["val_expected_steps"])
+    ee_executed_profile = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=val_ee["val_executed_steps"])
     tok_processed = steps * batch_size * cfg.max_seq_len
 
     summary = {
@@ -253,7 +262,8 @@ def train_lm_arm(
         "kind": kind,
         "total_params": profile["total_params"],
         "non_emb_params": profile["non_emb_params"],
-        "realized_non_emb_flops_per_tok": realized_profile["non_emb_flops_per_tok"],
+        "executed_non_emb_flops_per_tok": executed_profile["non_emb_flops_per_tok"],
+        "expected_depth_non_emb_flops_per_tok": expected_profile["non_emb_flops_per_tok"],
         "train_tokens": tok_processed,
         "train_time_s": round(elapsed, 2),
         "train_tok_per_s": round(tok_processed / max(elapsed, 1e-6), 1),
@@ -261,16 +271,21 @@ def train_lm_arm(
         "train_ce_tail20": round(float(np.mean(train_ce_tail)), 5),
         "val_ce": val_std["val_ce"],
         "val_ppl": val_std["val_ppl"],
-        "val_mean_steps": val_std["val_mean_steps"],
+        "val_expected_steps": val_std["val_expected_steps"],
+        "val_executed_steps": val_std["val_executed_steps"],
+        "val_mean_steps": val_std["val_expected_steps"],
         "val_early_exit_ppl": val_ee["val_ppl"],
-        "val_early_exit_steps": val_ee["val_mean_steps"],
+        "val_early_exit_expected_steps": val_ee["val_expected_steps"],
+        "val_early_exit_executed_steps": val_ee["val_executed_steps"],
+        "val_early_exit_executed_non_emb_flops_per_tok": ee_executed_profile["non_emb_flops_per_tok"],
+        "val_early_exit_steps": val_ee["val_expected_steps"],
     }
     for extra_k in ("delta_active_per_step", "delta_active_mean", "delta_active_decay_ratio", "prox_violation_before", "prox_violation_after"):
         if extra_k in val_std:
             summary[extra_k] = val_std[extra_k]
     if cfg.delta_sparse_mode and "delta_active_mean" in val_std:
         summary["delta_sparse_implied_core_flops_per_tok"] = int(
-            round(realized_profile["non_emb_flops_per_tok"] * float(val_std["delta_active_mean"]))
+            round(executed_profile["non_emb_flops_per_tok"] * float(val_std["delta_active_mean"]))
         )
     return model, summary
 
@@ -303,6 +318,7 @@ def eval_algorithmic(
     correct: Dict[int, int] = {k: 0 for k in names}
     total: Dict[int, int] = {k: 0 for k in names}
     steps_sum: Dict[int, float] = {k: 0.0 for k in names}
+    executed_steps_sum = 0.0
     ce_sum = 0.0
 
     for _ in range(n_batches):
@@ -311,6 +327,7 @@ def eval_algorithmic(
             logits, aux = model(batch.input_ids)
             _, metrics = compute_hone_loss(logits, batch.targets, aux, cfg)
         ce_sum += float(metrics["raw_ce"].item())
+        executed_steps_sum += float(aux["executed_steps"].item()) if (aux is not None and "executed_steps" in aux) else float(metrics["mean_steps"].item())
 
         B = batch.input_ids.shape[0]
         ar = torch.arange(B, device=device)
@@ -342,6 +359,7 @@ def eval_algorithmic(
     return {
         "overall_acc": round(tot_c / float(max(1, tot_n)), 4),
         "val_ce": round(ce_sum / float(max(1, n_batches)), 5),
+        "executed_steps": round(executed_steps_sum / float(max(1, n_batches)), 4),
         "per_task": per_task,
     }
 
@@ -386,30 +404,38 @@ def train_algorithmic_arm(
     elapsed = time.perf_counter() - t0
     ev = eval_algorithmic(model, gen, cfg, n_batches=eval_batches, batch_size=batch_size, device=device, use_amp=use_amp)
 
-    # Realized average halting depth across tasks
+    # Expected ACT halt depth vs actual executed dense steps (early_exit_eval=False executes all configured steps)
     all_steps = [v["mean_steps"] for v in ev["per_task"].values()]
-    realized_k = float(np.mean(all_steps)) if all_steps else float(cfg.k_fixed)
-    realized_prof = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=realized_k)
+    expected_k = float(np.mean(all_steps)) if all_steps else float(cfg.k_fixed)
+    executed_k = float(ev["executed_steps"])
+    expected_prof = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=expected_k)
+    executed_prof = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=executed_k)
 
-    # Facts-per-GFLOP metric for H1 evaluation (512 static KB facts)
+    # Facts-per-GFLOP metric for H1 evaluation (512 static KB facts), computed from executed FLOPs
     fact_acc = ev["per_task"].get("B3_fact_kb_512", {}).get("acc", 0.0)
-    gflops_per_tok = realized_prof["non_emb_flops_per_tok"] / 1e9
-    facts_per_gflop = (fact_acc * 512.0) / max(gflops_per_tok, 1e-6)
+    exec_gflops_per_tok = executed_prof["non_emb_flops_per_tok"] / 1e9
+    exp_gflops_per_tok = expected_prof["non_emb_flops_per_tok"] / 1e9
+    facts_per_executed_gflop = (fact_acc * 512.0) / max(exec_gflops_per_tok, 1e-6)
+    facts_per_expected_depth_gflop = (fact_acc * 512.0) / max(exp_gflops_per_tok, 1e-6)
 
     # Adaptive depth differential (hard 3-4hop vs easy 1-hop) for H4
-    k_easy = ev["per_task"].get("B1_mod_easy_1hop", {}).get("mean_steps", realized_k)
-    k_hard = ev["per_task"].get("B1_mod_hard_3_4hop", {}).get("mean_steps", realized_k)
+    k_easy = ev["per_task"].get("B1_mod_easy_1hop", {}).get("mean_steps", expected_k)
+    k_hard = ev["per_task"].get("B1_mod_hard_3_4hop", {}).get("mean_steps", expected_k)
 
     summary = {
         "arm": arm_name,
         "kind": kind,
         "total_params": profile["total_params"],
-        "realized_non_emb_flops_per_tok": realized_prof["non_emb_flops_per_tok"],
+        "expected_mean_steps": round(expected_k, 4),
+        "executed_steps": round(executed_k, 4),
+        "executed_non_emb_flops_per_tok": executed_prof["non_emb_flops_per_tok"],
+        "expected_depth_non_emb_flops_per_tok": expected_prof["non_emb_flops_per_tok"],
         "train_time_s": round(elapsed, 2),
         "overall_acc": ev["overall_acc"],
         "val_ce": ev["val_ce"],
         "per_task": ev["per_task"],
-        "facts_per_gflop": round(facts_per_gflop, 1),
+        "facts_per_executed_gflop": round(facts_per_executed_gflop, 1),
+        "facts_per_expected_depth_gflop": round(facts_per_expected_depth_gflop, 1),
         "adaptive_step_delta_hard_minus_easy": round(k_hard - k_easy, 4),
     }
     return model, summary
@@ -751,8 +777,11 @@ def main() -> None:
             )
             report["suite_a_lm"]["arms"].append(res)
             print(
-                f"  [LM] {arm_name:29s} | params={res['total_params']:,} | flops={res['realized_non_emb_flops_per_tok']/1e6:5.1f}M "
-                f"| val_ppl={res['val_ppl']:8.3f} | K={res['val_mean_steps']:.2f} | vram={res['peak_cuda_mib']:.0f}M | {time.perf_counter()-t_arm:.1f}s",
+                f"  [LM] {arm_name:29s} | params={res['total_params']:,} "
+                f"| exec_flops={res['executed_non_emb_flops_per_tok']/1e6:5.1f}M "
+                f"| exp_flops={res['expected_depth_non_emb_flops_per_tok']/1e6:5.1f}M "
+                f"| val_ppl={res['val_ppl']:8.3f} | K_exp={res['val_expected_steps']:.2f} "
+                f"| K_exec={res['val_executed_steps']:.1f} | vram={res['peak_cuda_mib']:.0f}M | {time.perf_counter()-t_arm:.1f}s",
                 flush=True,
             )
             if arm_name == "Hone-Full-Ternary":
