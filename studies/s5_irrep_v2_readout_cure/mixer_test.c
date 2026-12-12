@@ -45,6 +45,27 @@ int main(void) {
         return 1;
     }
 
+    for (int stationary = 0; stationary <= 1; stationary++) {
+        for (int len = 1; len <= 7; len++) {
+            float short_out[2 * 7 * D];
+            float short_de[256 * D], short_dg[28 * 6 * D];
+            Banks short_saved[7];
+            for (int i = 0; i < 2 * len * D; i++) short_out[i] = 0.0f;
+            for (int i = 0; i < 256 * D; i++) short_de[i] = 0.0f;
+            for (int i = 0; i < 28 * 6 * D; i++) short_dg[i] = 0.0f;
+            mix(len, len, D, stationary, ids, e, g, short_out, short_saved);
+            grad(len, D, e, g, dz, short_de, short_dg, short_saved);
+            double s_lhs = 0.0, s_re = 0.0, s_rg = 0.0;
+            for (int i = 0; i < 2 * len * D; i++) s_lhs += (double)dz[i] * (double)short_out[i];
+            for (int i = 0; i < 256 * D; i++) s_re += (double)short_de[i] * (double)e[i];
+            for (int i = 0; i < 28 * 6 * D; i++) s_rg += (double)short_dg[i] * (double)g[i];
+            if (fabs(s_lhs - s_re) > 1e-4 || fabs(s_lhs - s_rg) > 1e-4) {
+                fprintf(stderr, "short-length adjoint mismatch len=%d stat=%d\n", len, stationary);
+                return 1;
+            }
+        }
+    }
+
     Banks b = {0};
     advance(&b, 10U, 0); /* 10 & 32 == 0 -> bit 5 clear -> gate slot must be j*6 + 5 */
     if (gate_id(&b, 0) != 5) {

@@ -191,20 +191,22 @@ def verify_router_parity_and_static_hash() -> dict[str, object]:
     rng = random.Random(20261211)
     checked_positions = 0
     for stationary in (False, True):
-        for _ in range(4):
-            seq = [rng.randrange(256) for _ in range(128)]
-            v_seq, g_seq, l_seq = advance_seq_trace(seq, stationary)
-            v0, g0, l0 = prefix_scan_layer(seq, 0, stationary)
-            v1, g1, l1 = prefix_scan_layer(seq, 1, stationary)
-            for t_idx in range(128):
-                vp = v0[t_idx] + v1[t_idx]
-                gp = g0[t_idx] + g1[t_idx]
-                lp = l0[t_idx] + l1[t_idx]
-                require(lp == l_seq[t_idx], "live-slot parity mismatch")
-                for j in range(28):
-                    if lp[j]:
-                        require(vp[j] == v_seq[t_idx][j] and gp[j] == g_seq[t_idx][j], "bank.h vs prefix scan mismatch")
-                checked_positions += 28
+        for seq_len in (1, 2, 3, 4, 5, 6, 7, 128):
+            repeats = 4 if seq_len == 128 else 2
+            for _ in range(repeats):
+                seq = [rng.randrange(256) for _ in range(seq_len)]
+                v_seq, g_seq, l_seq = advance_seq_trace(seq, stationary)
+                v0, g0, l0 = prefix_scan_layer(seq, 0, stationary)
+                v1, g1, l1 = prefix_scan_layer(seq, 1, stationary)
+                for t_idx in range(seq_len):
+                    vp = v0[t_idx] + v1[t_idx]
+                    gp = g0[t_idx] + g1[t_idx]
+                    lp = l0[t_idx] + l1[t_idx]
+                    require(lp == l_seq[t_idx], f"live-slot parity mismatch at len={seq_len}")
+                    for j in range(28):
+                        if lp[j]:
+                            require(vp[j] == v_seq[t_idx][j] and gp[j] == g_seq[t_idx][j], "bank.h vs prefix scan mismatch")
+                    checked_positions += 28
     return {"router_slot_checks": checked_positions, "static_5bucket_stationary_verified": True}
 
 

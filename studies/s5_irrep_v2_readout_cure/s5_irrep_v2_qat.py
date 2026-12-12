@@ -19,13 +19,17 @@ and mixed-readout byte footprints without shipping model weight blobs.
 
 from __future__ import annotations
 
+import argparse
+import ctypes
 import hashlib
 import itertools
 import json
 import math
 import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 
 import numpy as np
 import torch
@@ -78,6 +82,12 @@ HELMERT_S5 = build_helmert_s5()
 def route_indices_numpy(ids: np.ndarray, layer: int, stationary: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Prefix-permutation doubling scan matching `bank.h` without mutable C state."""
     b_sz, t_len = ids.shape
+    slots = 9 if layer else 5
+    if t_len == 0:
+        empty_v = np.empty((b_sz, 0, 7 + slots), dtype=ids.dtype)
+        empty_g = np.empty((b_sz, 0, 7 + slots), dtype=np.int32)
+        empty_l = np.empty((b_sz, 0, 7 + slots), dtype=bool)
+        return empty_v, empty_g, empty_l
     wire = np.arange(5, dtype=np.int16)
     k = (ids.astype(np.int32) >> (2 * layer)) % 4
     a = k[..., None]
@@ -90,17 +100,18 @@ def route_indices_numpy(ids: np.ndarray, layer: int, stationary: bool = False) -
             stride *= 2
     marks = (ids >> (2 - layer)) % 5
     shadow = np.argmax(p == marks[..., None], axis=-1)
-    slots = 9 if layer else 5
     key = ((ids ^ (ids >> 4)) if layer else ids) % slots
     t_grid = np.arange(t_len, dtype=np.int32)[None, :, None]
     latest = np.maximum.accumulate(np.where(key[..., None] == np.arange(slots), t_grid, -1), axis=1)
     recent = np.broadcast_to(t_grid - np.arange(7), (b_sz, t_len, 7))
     src = np.concatenate((recent, latest), axis=2)
+    live = src >= 0
+    safe_src = np.where(live, src, 0)
     b_idx = np.arange(b_sz)[:, None, None]
-    val = ids[b_idx, src]
-    point = np.take_along_axis(p, shadow[b_idx, src], axis=2)
-    gates = (12 * layer + np.arange(7 + slots)) * 6 + np.where((val & 32) != 0, point, 5)
-    return val, gates, src >= 0
+    val = np.where(live, ids[b_idx, safe_src], 0)
+    point = np.take_along_axis(p, shadow[b_idx, safe_src], axis=2)
+    gates = (12 * layer + np.arange(7 + slots)) * 6 + np.where(live & ((val & 32) != 0), point, 5)
+    return val, gates, live
 
 
 class PureTorchBankMix:
@@ -246,8 +257,8 @@ def e8_nbytes(n: int) -> int:
     return 4 * ((n + E8_GROUP - 1) // E8_GROUP) + (n * 15 + 63) // 64
 
 
-def e8_encode_decode(w_int8: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
-    """Encode flat row-major int8 matrix in 1,024-weight E8-15 blocks and return (q_int8, scales_f32, total_bytes)."""
+def pack_e8_15(w_int8: np.ndarray) -> bytes:
+    """Serialize row-major int8 weights into exact packed E8-15 bytes (FP32 scales + 15-bit codes)."""
     flat = np.asarray(w_int8, dtype=np.float64).ravel()
     total_b = e8_nbytes(flat.size)
     padded = np.pad(flat, (0, (-flat.size) % E8_GROUP)).reshape(-1, E8_GROUP)
@@ -296,22 +307,216 @@ def e8_encode_decode(w_int8: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
     fix = np.flatnonzero(q.sum(axis=1) % 4)
     q[fix, order_trim[fix, -1]] *= -1
     keys, ranks = _e8_index()
-    codes = ranks[keys.searchsorted(q.view("<u8").ravel())]
+    codes = ranks[keys.searchsorted(q.view("<u8").ravel())].astype(np.uint32)
     require(np.array_equal(e8_book()[codes], q), "E8-15 rank roundtrip failed")
-    return q.reshape(w_int8.shape), scale_f32, total_b
+
+    # Pack 15-bit codes tightly into little-endian bitstream (8 codes -> 15 bytes).
+    n_codes = len(codes)
+    code_bytes_len = (flat.size * 15 + 63) // 64
+    pad_codes = (-n_codes) % 8
+    c_pad = np.pad(codes, (0, pad_codes)).reshape(-1, 8).astype(np.uint64)
+    # Assemble 120-bit chunks as two uint64 halves (64 bits low + 56 bits high) -> 15 bytes/chunk.
+    lo = (
+        c_pad[:, 0]
+        | (c_pad[:, 1] << np.uint64(15))
+        | (c_pad[:, 2] << np.uint64(30))
+        | (c_pad[:, 3] << np.uint64(45))
+        | ((c_pad[:, 4] & np.uint64(0xF)) << np.uint64(60))
+    )
+    hi = (
+        (c_pad[:, 4] >> np.uint64(4))
+        | (c_pad[:, 5] << np.uint64(11))
+        | (c_pad[:, 6] << np.uint64(26))
+        | (c_pad[:, 7] << np.uint64(41))
+    )
+    packed_chunks = np.empty((len(c_pad), 15), dtype=np.uint8)
+    packed_chunks[:, :8] = lo.view("<u1").reshape(-1, 8)
+    packed_chunks[:, 8:] = hi.view("<u1").reshape(-1, 8)[:, :7]
+    code_bytes = packed_chunks.tobytes()[:code_bytes_len]
+    payload = scale_f32.astype("<f4").tobytes() + code_bytes
+    require(len(payload) == total_b, f"packed E8-15 size mismatch: {len(payload)} != {total_b}")
+    return payload
 
 
-def quantize_int4_grouped(w_int8: np.ndarray, group_size: int = 128) -> tuple[np.ndarray, np.ndarray, int]:
-    orig_shape = w_int8.shape
+def unpack_e8_15(payload: bytes, shape: tuple[int, ...]) -> tuple[np.ndarray, np.ndarray]:
+    """Deserialize packed E8-15 bytes back to (int8_weights, float32_scales)."""
+    n = math.prod(shape)
+    require(len(payload) == e8_nbytes(n), "unexpected E8-15 payload length")
+    n_groups = (n + E8_GROUP - 1) // E8_GROUP
+    scale_bytes = 4 * n_groups
+    scales = np.frombuffer(payload[:scale_bytes], dtype="<f4").astype(np.float32).copy()
+    code_bytes = payload[scale_bytes:]
+    n_codes = n // 8
+    n_chunks = (n_codes + 7) // 8
+    padded_bytes = code_bytes + b"\x00" * (n_chunks * 15 - len(code_bytes))
+    chunks = np.frombuffer(padded_bytes, dtype=np.uint8).reshape(n_chunks, 15)
+    lo = np.ascontiguousarray(chunks[:, :8]).view("<u8").ravel()
+    hi_buf = np.zeros((n_chunks, 8), dtype=np.uint8)
+    hi_buf[:, :7] = chunks[:, 8:]
+    hi = hi_buf.view("<u8").ravel()
+    mask15 = np.uint64(0x7FFF)
+    codes = np.empty((n_chunks, 8), dtype=np.uint32)
+    codes[:, 0] = (lo & mask15).astype(np.uint32)
+    codes[:, 1] = ((lo >> np.uint64(15)) & mask15).astype(np.uint32)
+    codes[:, 2] = ((lo >> np.uint64(30)) & mask15).astype(np.uint32)
+    codes[:, 3] = ((lo >> np.uint64(45)) & mask15).astype(np.uint32)
+    codes[:, 4] = (((lo >> np.uint64(60)) | ((hi & np.uint64(0x7FF)) << np.uint64(4))) & mask15).astype(np.uint32)
+    codes[:, 5] = ((hi >> np.uint64(11)) & mask15).astype(np.uint32)
+    codes[:, 6] = ((hi >> np.uint64(26)) & mask15).astype(np.uint32)
+    codes[:, 7] = ((hi >> np.uint64(41)) & mask15).astype(np.uint32)
+    codes_flat = codes.ravel()[:n_codes]
+    require(int(codes_flat.max()) < E8_COUNT, "corrupt E8-15 codeword index")
+    q = e8_book()[codes_flat].reshape(shape).copy()
+    return q, scales
+
+
+def e8_encode_decode(w_int8: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
+    """Encode/decode flat row-major int8 matrix through the real packed E8-15 payload."""
+    payload = pack_e8_15(w_int8)
+    q, scale_f32 = unpack_e8_15(payload, w_int8.shape)
+    return q, scale_f32, len(payload)
+
+
+def pack_int4_grouped(w_int8: np.ndarray, group_size: int = 128) -> bytes:
+    """Serialize row-major int8 weights into packed 4-bit nibbles (FP32 group scales + 2 nibbles/byte)."""
     flat = w_int8.astype(np.float32).ravel()
     n = flat.size
     pad = (-n) % group_size
     padded = np.pad(flat, (0, pad)).reshape(-1, group_size)
     max_abs = np.max(np.abs(padded), axis=1)
     scales = np.where(max_abs > 0, max_abs / 7.0, 1.0).astype(np.float32)
-    q = np.clip(np.round(padded / scales[:, None]), -7.0, 7.0).astype(np.float32)
-    total_bytes = 4 * len(scales) + (n + 1) // 2
-    return q.ravel()[:n].reshape(orig_shape), scales, total_bytes
+    q_signed = np.clip(np.round(padded / scales[:, None]), -7.0, 7.0).astype(np.int8).ravel()[:n]
+    nibbles = (q_signed.astype(np.int16) + 8).astype(np.uint8)
+    if n % 2 == 1:
+        nibbles = np.append(nibbles, np.uint8(8))
+    packed_nibbles = (nibbles[0::2] | (nibbles[1::2] << np.uint8(4))).astype(np.uint8)
+    payload = scales.astype("<f4").tobytes() + packed_nibbles.tobytes()
+    expected = 4 * len(scales) + (n + 1) // 2
+    require(len(payload) == expected, f"packed INT4 size mismatch: {len(payload)} != {expected}")
+    return payload
+
+
+def unpack_int4_grouped(payload: bytes, shape: tuple[int, ...], group_size: int = 128) -> tuple[np.ndarray, np.ndarray]:
+    """Deserialize packed INT4 payload bytes back to (int8_nibbles_in_-7..7, float32_scales)."""
+    n = math.prod(shape)
+    n_groups = (n + group_size - 1) // group_size
+    expected = 4 * n_groups + (n + 1) // 2
+    require(len(payload) == expected, f"unexpected INT4 payload length: {len(payload)} != {expected}")
+    scale_bytes = 4 * n_groups
+    scales = np.frombuffer(payload[:scale_bytes], dtype="<f4").astype(np.float32).copy()
+    raw = np.frombuffer(payload[scale_bytes:], dtype=np.uint8)
+    nibbles = np.empty(len(raw) * 2, dtype=np.uint8)
+    nibbles[0::2] = raw & np.uint8(0x0F)
+    nibbles[1::2] = (raw >> np.uint8(4)) & np.uint8(0x0F)
+    q_signed = (nibbles[:n].astype(np.int16) - 8).astype(np.int8)
+    require(int(q_signed.min()) >= -7 and int(q_signed.max()) <= 7, "INT4 nibble out of [-7, +7]")
+    return q_signed.reshape(shape), scales
+
+
+def quantize_int4_grouped(w_int8: np.ndarray, group_size: int = 128) -> tuple[np.ndarray, np.ndarray, int]:
+    """Pack and unpack through actual serialized INT4 bytes, returning (q_int8, scales_f32, serialized_bytes)."""
+    payload = pack_int4_grouped(w_int8, group_size)
+    q_signed, scales = unpack_int4_grouped(payload, w_int8.shape, group_size)
+    return q_signed, scales, len(payload)
+
+
+def pack_ternary_2bit(r_int8: np.ndarray) -> bytes:
+    """Pack {-1, 0, +1} recurrent blocks at 2 bits per scalar (4 scalars/byte)."""
+    flat = np.asarray(r_int8, dtype=np.int8).ravel()
+    require(flat.size % 4 == 0 and int(flat.min()) >= -1 and int(flat.max()) <= 1, "ternary range/size")
+    codes = (flat.astype(np.int16) + 1).astype(np.uint8).reshape(-1, 4)
+    packed = (codes[:, 0] | (codes[:, 1] << 2) | (codes[:, 2] << 4) | (codes[:, 3] << 6)).astype(np.uint8)
+    return packed.tobytes()
+
+
+def unpack_ternary_2bit(payload: bytes, shape: tuple[int, ...]) -> np.ndarray:
+    """Unpack 2-bit ternary bytes back to int8 {-1, 0, +1}."""
+    n = math.prod(shape)
+    require(len(payload) * 4 == n, "unexpected ternary payload length")
+    raw = np.frombuffer(payload, dtype=np.uint8)
+    out = np.empty((len(raw), 4), dtype=np.int8)
+    for shift in range(4):
+        vals = ((raw >> (2 * shift)) & np.uint8(3)).astype(np.int16) - 1
+        require(int(vals.min()) >= -1 and int(vals.max()) <= 1, "invalid ternary code")
+        out[:, shift] = vals.astype(np.int8)
+    return out.reshape(shape)
+
+
+RECIPE_SPEC = {
+    "all_int8": ("int8", "int8", 414480),
+    "all_e8_honexe": ("e8", "e8", 139536),
+    "e8_hidden_int8_readout": ("e8", "int8", 162936),
+    "e8_hidden_int4row_readout": ("e8", "int4row", 148600),
+    "int4_hidden_int8_readout": ("int4g128", "int8", 259680),
+}
+
+
+def serialize_folded_recipe(e_q, g_q, r_q, br_q, mats, recipe: str) -> bytes:
+    """Serialize all 421,680 deployed scalars into one contiguous packed payload for `recipe`."""
+    hid_mode, out_mode, expected_bytes = RECIPE_SPEC[recipe]
+    chunks = [
+        np.ascontiguousarray(e_q, dtype=np.int8).tobytes(),
+        np.ascontiguousarray(g_q, dtype=np.int8).tobytes(),
+        pack_ternary_2bit(r_q),
+        np.ascontiguousarray(br_q, dtype=np.int8).tobytes(),
+    ]
+    for idx, mat in enumerate(mats):
+        mode = out_mode if idx == 4 else hid_mode
+        if mode == "int8":
+            chunks.append(np.ascontiguousarray(mat, dtype=np.int8).tobytes())
+        elif mode == "e8":
+            chunks.append(pack_e8_15(mat))
+        elif mode == "int4row":
+            chunks.append(pack_int4_grouped(mat, group_size=mat.shape[1]))
+        elif mode == "int4g128":
+            chunks.append(pack_int4_grouped(mat, group_size=128))
+        else:
+            raise ValueError(mode)
+    payload = b"".join(chunks)
+    require(len(payload) == expected_bytes, f"{recipe} serialized {len(payload)} B != {expected_bytes} B")
+    return payload
+
+
+def deserialize_folded_recipe(payload: bytes, recipe: str, d: int = 120, width: int = 688):
+    """Unpack a serialized recipe payload back into (e_q, g_q, r_q, br_q, linear_maps)."""
+    hid_mode, out_mode, expected_bytes = RECIPE_SPEC[recipe]
+    require(len(payload) == expected_bytes, f"{recipe} payload {len(payload)} B != {expected_bytes} B")
+    off = 0
+
+    def take(n_bytes: int) -> bytes:
+        nonlocal off
+        chunk = payload[off : off + n_bytes]
+        off += n_bytes
+        return chunk
+
+    e_q = np.frombuffer(take(256 * d), dtype=np.int8).reshape(256, d).copy()
+    g_q = np.frombuffer(take(28 * 6 * d), dtype=np.int8).reshape(28, 6, d).copy()
+    r_q = unpack_ternary_2bit(take((2 * 3 * (d // 3) * (d // 3)) // 4), (2, 3, d // 3, d // 3))
+    br_q = np.frombuffer(take(2 * d), dtype=np.int8).reshape(2, d).copy()
+
+    shapes = [(width, d), (d, width), (width, d), (d, width), (256, d)]
+    linear_maps = []
+    for idx, shape in enumerate(shapes):
+        mode = out_mode if idx == 4 else hid_mode
+        n = math.prod(shape)
+        if mode == "int8":
+            m = np.frombuffer(take(n), dtype=np.int8).reshape(shape).copy()
+            linear_maps.append(BlockScaledLinear(m))
+        elif mode == "e8":
+            q, sc = unpack_e8_15(take(e8_nbytes(n)), shape)
+            linear_maps.append(BlockScaledLinear(q, sc, E8_GROUP))
+        elif mode == "int4row":
+            grp = shape[1]
+            nb = 4 * ((n + grp - 1) // grp) + (n + 1) // 2
+            q, sc = unpack_int4_grouped(take(nb), shape, grp)
+            linear_maps.append(BlockScaledLinear(q, sc, grp))
+        elif mode == "int4g128":
+            grp = 128
+            nb = 4 * ((n + grp - 1) // grp) + (n + 1) // 2
+            q, sc = unpack_int4_grouped(take(nb), shape, grp)
+            linear_maps.append(BlockScaledLinear(q, sc, grp))
+    require(off == len(payload), f"{recipe} trailing bytes: {off} != {len(payload)}")
+    return e_q, g_q, r_q, br_q, linear_maps
 
 
 class BlockScaledLinear:
@@ -369,6 +574,64 @@ def eval_folded_numpy_bpb(e_q, g_q, r_q, br_q, linear_maps, blocks_arr: np.ndarr
     return float((nll / math.log(2.0)).mean())
 
 
+def verify_short_input_c_router_parity(here: Path) -> None:
+    """Check Python/NumPy router parity against compiled C `mixer.c` on lengths 1..8 and 16."""
+    rng = np.random.default_rng(20261212)
+    d = 8
+    e = rng.standard_normal((256, d)).astype(np.float32)
+    g = rng.standard_normal((28, 6, d)).astype(np.float32)
+    e_t = torch.from_numpy(e)
+    g_t = torch.from_numpy(g)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        so_path = Path(tmp) / "libmixer.so"
+        subprocess.run(
+            ["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", str(here / "mixer.c"), "-o", str(so_path)],
+            check=True,
+        )
+        lib = ctypes.CDLL(str(so_path))
+
+        class BanksC(ctypes.Structure):
+            _fields_ = [("val", ctypes.c_uint8 * 28), ("pt", ctypes.c_uint8 * 28)]
+
+        lib.mix.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int64),
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.POINTER(BanksC),
+        ]
+        lib.mix.restype = None
+
+        for stationary in (0, 1):
+            for t_len in (1, 2, 3, 4, 5, 6, 7, 8, 16):
+                ids_np = rng.integers(0, 256, size=(2, t_len), dtype=np.int64)
+                py_out = PureTorchBankMix.apply(torch.from_numpy(ids_np), e_t, g_t, stationary).numpy()
+                c_out = np.zeros((2, 2 * t_len, d), dtype=np.float32)
+                saved = (BanksC * (2 * t_len))()
+                flat_ids = np.ascontiguousarray(ids_np.ravel(), dtype=np.int64)
+                lib.mix(
+                    2 * t_len,
+                    t_len,
+                    d,
+                    stationary,
+                    flat_ids.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
+                    e.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                    g.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                    c_out.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                    saved,
+                )
+                c_out = c_out.reshape(2, 2, t_len, d)
+                require(
+                    np.allclose(py_out, c_out, atol=1e-5, rtol=1e-5),
+                    f"C vs Python router mismatch at T={t_len}, stationary={stationary}",
+                )
+
+
 def run_selfcheck() -> None:
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
     torch.set_num_threads(1)
@@ -376,7 +639,9 @@ def run_selfcheck() -> None:
     torch.use_deterministic_algorithms(True)
 
     here = Path(__file__).resolve().parent
-    # Build deterministic byte blocks from this file + README/JSON
+    verify_short_input_c_router_parity(here)
+
+    # Build deterministic synthetic byte blocks from checked-in study JSON (not Shakespeare/code).
     corpus_bytes = (here / "s5_irrep_v2_readout_cure_results.json").read_bytes() * 4
     arr = np.frombuffer(corpus_bytes[: 8 * 65], dtype=np.uint8).reshape(8, 65).copy()
 
@@ -408,32 +673,114 @@ def run_selfcheck() -> None:
         )
 
     e_q, g_q, r_q, br_q, mats = mod.export_folded_int8_parts()
-    int8_maps = [BlockScaledLinear(m) for m in mats]
-    np_bpb = eval_folded_numpy_bpb(e_q, g_q, r_q, br_q, int8_maps, arr)
-    require(abs(pt_bpb - np_bpb) < 1e-5, f"PyTorch QAT vs folded NumPy INT8 mismatch: {pt_bpb} vs {np_bpb}")
+    # Serialize, assert exact byte size, deserialize from raw bytes, and run forward on ALL five recipes.
+    recipe_bpbs: dict[str, float] = {}
+    for recipe in RECIPE_SPEC:
+        payload = serialize_folded_recipe(e_q, g_q, r_q, br_q, mats, recipe)
+        ue, ug, ur, ubr, umaps = deserialize_folded_recipe(payload, recipe)
+        require(
+            np.array_equal(ue, e_q) and np.array_equal(ug, g_q) and np.array_equal(ur, r_q) and np.array_equal(ubr, br_q),
+            f"{recipe} prefix roundtrip mismatch",
+        )
+        bpb_val = eval_folded_numpy_bpb(ue, ug, ur, ubr, umaps, arr)
+        require(math.isfinite(bpb_val) and bpb_val > 0.0, f"{recipe} non-finite BPB")
+        recipe_bpbs[recipe] = bpb_val
 
-    # Verify E8-15 + INT8/INT4-row byte footprints on actual exported 421,680-scalar tensors
-    e8_maps, e8_b, i4_maps, i4_b = [], [], [], []
-    for idx, m in enumerate(mats):
-        q_e8, sc_e8, nb_e8 = e8_encode_decode(m)
-        e8_maps.append(BlockScaledLinear(q_e8, sc_e8, E8_GROUP))
-        e8_b.append(nb_e8)
-        grp = 120 if idx == 4 else 128
-        q4, sc4, nb4 = quantize_int4_grouped(m, grp)
-        i4_maps.append(BlockScaledLinear(q4, sc4, grp))
-        i4_b.append(nb4)
+    require(
+        abs(pt_bpb - recipe_bpbs["all_int8"]) < 1e-5,
+        f"PyTorch QAT vs folded NumPy INT8 mismatch: {pt_bpb} vs {recipe_bpbs['all_int8']}",
+    )
+    print(
+        "S5_IRREP_QAT_SELFCHECK_PASS "
+        f"pt_bpb={pt_bpb:.6f} "
+        f"all_int8_414480B={recipe_bpbs['all_int8']:.6f} "
+        f"all_e8_139536B={recipe_bpbs['all_e8_honexe']:.6f} "
+        f"e8_int8_162936B={recipe_bpbs['e8_hidden_int8_readout']:.6f} "
+        f"e8_int4row_148600B={recipe_bpbs['e8_hidden_int4row_readout']:.6f} "
+        f"int4_int8_259680B={recipe_bpbs['int4_hidden_int8_readout']:.6f}"
+    )
 
-    prefix_b = 53520
-    require(prefix_b + sum(m.size for m in mats) == 414480, "all-INT8 byte count")
-    require(prefix_b + sum(e8_b) == 139536, "all-E8 byte count")
-    require(prefix_b + sum(e8_b[:4]) + mats[4].size == 162936, "E8-hidden + INT8-readout byte count")
-    require(prefix_b + sum(e8_b[:4]) + i4_b[4] == 148600, "E8-hidden + INT4-row-readout byte count")
-    require(prefix_b + sum(i4_b[:4]) + mats[4].size == 259680, "INT4-g128-hidden + INT8-readout byte count")
 
-    bpb_mixed = eval_folded_numpy_bpb(e_q, g_q, r_q, br_q, e8_maps[:4] + [int8_maps[4]], arr)
-    print(f"S5_IRREP_QAT_SELFCHECK_PASS pt_bpb={pt_bpb:.6f} folded_int8_bpb={np_bpb:.6f} mixed_162936B_bpb={bpb_mixed:.6f}")
+def _sample_blocks(data: np.ndarray, rng: np.random.Generator, batch_size: int, seq_len: int) -> np.ndarray:
+    require(len(data) > seq_len, "corpus file shorter than seq_len + 1")
+    starts = rng.integers(0, len(data) - seq_len, size=batch_size)
+    return np.stack([data[s : s + seq_len + 1] for s in starts], axis=0)
+
+
+def _eval_blocks(data: np.ndarray, seq_len: int, max_blocks: int) -> np.ndarray:
+    n_blocks = min(max_blocks, (len(data) - 1) // seq_len)
+    require(n_blocks >= 1, "evaluation file shorter than seq_len + 1")
+    return np.stack([data[i * seq_len : (i + 1) * seq_len + 1] for i in range(n_blocks)], axis=0)
+
+
+def run_train_eval(args: argparse.Namespace) -> None:
+    """Train S5-Irrep v2 on a user-supplied pinned byte corpus and score all five packed recipes."""
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+    torch.use_deterministic_algorithms(True)
+
+    train_bytes = Path(args.train_file).read_bytes()
+    val_bytes = Path(args.val_file).read_bytes()
+    train_arr = np.frombuffer(train_bytes, dtype=np.uint8)
+    val_arr = np.frombuffer(val_bytes, dtype=np.uint8)
+
+    torch.manual_seed(args.seed)
+    rng = np.random.default_rng(args.seed)
+    mod = S5IrrepHoneV2(d=120, width=688, beta_init=-2.0)
+    opt = torch.optim.AdamW(mod.parameters(), lr=args.lr, betas=(0.9, 0.95), weight_decay=0.01)
+
+    for _ in range(args.steps):
+        blk = _sample_blocks(train_arr, rng, args.batch_size, args.seq_len)
+        batch_t = torch.from_numpy(blk.astype(np.int64))
+        opt.zero_grad(set_to_none=True)
+        logits = mod(batch_t[:, :-1])
+        loss = F.cross_entropy(logits.reshape(-1, 256), batch_t[:, 1:].reshape(-1))
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(mod.parameters(), 1.0, error_if_nonfinite=True)
+        opt.step()
+
+    mod.eval()
+    eval_arr = _eval_blocks(val_arr, args.seq_len, args.eval_blocks)
+    e_q, g_q, r_q, br_q, mats = mod.export_folded_int8_parts()
+    scores = {}
+    for recipe in RECIPE_SPEC:
+        payload = serialize_folded_recipe(e_q, g_q, r_q, br_q, mats, recipe)
+        ue, ug, ur, ubr, umaps = deserialize_folded_recipe(payload, recipe)
+        scores[recipe] = {
+            "bytes": len(payload),
+            "bpb": round(eval_folded_numpy_bpb(ue, ug, ur, ubr, umaps, eval_arr), 6),
+        }
+    out = {
+        "seed": args.seed,
+        "steps": args.steps,
+        "batch_size": args.batch_size,
+        "seq_len": args.seq_len,
+        "train_sha256": hashlib.sha256(train_bytes).hexdigest(),
+        "val_sha256": hashlib.sha256(val_bytes).hexdigest(),
+        "eval_blocks": int(len(eval_arr)),
+        "recipes": scores,
+    }
+    print(json.dumps(out, indent=2))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--selfcheck", action="store_true", help="run standalone synthetic folding and packed round-trip check")
+    parser.add_argument("--train-file", type=str, default=None, help="path to raw byte training file")
+    parser.add_argument("--val-file", type=str, default=None, help="path to raw byte validation/test file")
+    parser.add_argument("--steps", type=int, default=1400, help="training steps")
+    parser.add_argument("--seed", type=int, default=17, help="random seed")
+    parser.add_argument("--batch-size", type=int, default=4, help="training batch size")
+    parser.add_argument("--seq-len", type=int, default=128, help="sequence length")
+    parser.add_argument("--lr", type=float, default=0.003, help="AdamW learning rate")
+    parser.add_argument("--eval-blocks", type=int, default=128, help="number of non-overlapping evaluation blocks")
+    args = parser.parse_args()
+    if args.train_file and args.val_file:
+        run_train_eval(args)
+    else:
+        run_selfcheck()
 
 
 if __name__ == "__main__":
-    if "--selfcheck" in sys.argv or len(sys.argv) == 1:
-        run_selfcheck()
+    main()
