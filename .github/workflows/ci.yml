@@ -59,3 +59,27 @@ jobs:
             exit 1
           fi
           echo "PASS: ${CLEAN}/${TOTAL} HoneCore theorems verified with literally [] axioms."
+
+      - name: Complete audit (every HoneCore declaration, no hand-written list)
+        working-directory: lean
+        run: |
+          set -euo pipefail
+          # Walks the compiled environment: fails if any declaration defined in a HoneCore
+          # module depends on an axiom, or if a HoneCore module imports beyond Init.
+          LEAN_NUM_THREADS=1 lake env lean AuditAll.lean
+
+  prereg-tools:
+    name: Sealed prefixes, gate registry and tool tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Sealed pre-registration prefixes are byte-identical
+        run: python3 tools/verify_seal.py --strict
+
+      - name: Tool tests (standard library only)
+        run: python3 -m unittest discover -s tools/tests -v
+
+      - name: Example ledger renders
+        run: python3 tools/gate_check.py prereg/examples/pilot_2026-12-10.json

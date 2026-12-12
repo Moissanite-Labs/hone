@@ -10,7 +10,7 @@ From fifteen years ahead, running a 2026 dense autoregressive Transformer on a l
 
 Local hardware is bound by memory bandwidth and cache residency, not peak FLOPs. **Hone** tests whether replacing that monolithic stack with a compact, SRAM-resident **contractive refinement engine**—stripped of radial gauge redundancy, paired with sparse addressable memory, structured $O(d \log d)$ orthogonal operators, exact algebraic projections inside the loop, and Wishart-orthogonal local plasticity—can systematically beat iso-parameter and iso-FLOP dense Transformers.
 
-Everything in this repository is governed by **pre-registered falsification**: twenty-three explicit hypotheses (`H1–H23`) organised across six successive strata down to physical and mathematical bedrock, each paired with a matched modern baseline, a mechanism-specific null control, a machine-checked Pure-`Init` Lean `4.36.0` structural invariant, and a pre-committed kill gate. Mechanisms that fail their matched controls are dropped openly; peeling itself stops cleanly at Layer 6, where further questioning hits four hard walls and yields zero new buildable primitives.
+Everything in this repository is governed by **pre-registered falsification**: twenty-three explicit hypotheses (`H1–H23`) organised across six successive strata down to physical and mathematical bedrock, each paired with a matched modern baseline, a mechanism-specific null control and a pre-committed kill gate. For 21 of the 23 (all but `H1` and `H4`) the algebraic identities the mechanism relies on are also machine-checked in Pure-`Init` Lean `4.36.0`. Mechanisms that fail their matched controls are dropped openly; peeling itself stops cleanly at Layer 6, where further questioning hits four hard walls and yields zero new buildable primitives.
 
 ---
 
@@ -74,7 +74,7 @@ Turning the same interrogation recursively onto Layer 2 exposes three deeper eng
 
 ## Machine-Checked Formal Core (`lean/HoneCore/`)
 
-Before launching neural training runs, the exact algebraic and geometric invariants behind all twenty-three hypotheses (`H1–H23`) and the Layer-6 Stop Sign are formally proved in **Pure-`Init` Lean `4.36.0`** (zero Mathlib, zero `sorry`, `-DwarningAsError=true`, **literal `[]` axioms**—no `propext`, no `Classical.choice`, no `Quot.sound`—verified by `VerifyAxioms.lean` and `leanchecker --fresh`).
+Exact algebraic and geometric identities used by 21 of the 23 hypotheses (there are none for `H1` or `H4`), and the arithmetic of the Layer-6 yield table, are formally proved in **Pure-`Init` Lean `4.36.0`** (zero Mathlib, zero `sorry`, `-DwarningAsError=true`, **literal `[]` axioms**—no `propext`, no `Classical.choice`, no `Quot.sound`—verified by `VerifyAxioms.lean` and `leanchecker --fresh`).
 
 | Module | Coverage | Theorems (`[]` Axioms) | Highlights |
 | :--- | :---: | :---: | :--- |
@@ -96,6 +96,31 @@ LEAN_NUM_THREADS=1 lake env lean VerifyAxioms.lean
 
 Every line printed by `VerifyAxioms.lean` must read `does not depend on any axioms`.
 
+`VerifyAxioms.lean` checks a fixed list of 103 named theorems. `AuditAll.lean` needs no list: it walks the compiled environment and fails if any declaration defined in a `HoneCore` module depends on an axiom, or if a `HoneCore` module imports anything beyond `Init`:
+
+```bash
+LEAN_NUM_THREADS=1 lake env lean AuditAll.lean
+```
+
+**What these theorems are, and are not.** They are identities and inequalities over $\mathbb{Z}$ and $\mathbb{N}$, mostly on two- and four-coordinate vectors, $2 \times 2$ matrices and lists. They show that the algebra each mechanism leans on is consistent. They do not model a neural network and say nothing about whether a trained model gains from the mechanism. The four walls of Layer 5 (Rice, Shannon, Landauer, Gödel/Lawvere) are cited results, not formalised here; the lemmas named after them are arithmetic consequences that assume them. The Layer-6 theorems check the arithmetic of the yield table `7, 7, 5, 3, 1, 0`; that nothing buildable lies beyond Layer 5 is a judgement, not a theorem. See Addendum B of the pre-registration.
+
+---
+
+## Checking the Pre-Registration
+
+The pre-registration is only useful if it cannot drift and if results are scored against it rather than against criteria chosen afterwards. Three checks make that mechanical. All are standard-library Python and run in CI.
+
+```bash
+python3 tools/verify_seal.py --strict                           # sealed text is byte-identical
+python3 tools/gate_check.py --list-metrics                      # what each gate needs measured
+python3 tools/gate_check.py prereg/examples/pilot_2026-12-10.json   # score a results file
+python3 -m unittest discover -s tools/tests -v
+```
+
+- [`docs/SEALS.json`](docs/SEALS.json) records, for each seal, a byte length and SHA-256 of the leading part of `docs/PREREGISTRATION.md`. `tools/verify_seal.py` recomputes them, so an edit inside sealed text fails CI and an amendment has to be appended with its own entry.
+- [`prereg/gates_h1_h14.json`](prereg/gates_h1_h14.json) transcribes the `H1–H14` kill gates and promotion criteria into thresholds on named metrics, next to the sealed wording copied byte for byte (a test compares it with the sealed table).
+- `tools/gate_check.py` takes measured values and reports, per hypothesis, whether the registered kill gate is met, clear or untested and whether promotion is met. A run with fewer seeds than registered is marked provisional and cannot promote. See [`docs/GATE_CHECKS.md`](docs/GATE_CHECKS.md).
+
 ---
 
 ## Repository Map
@@ -104,6 +129,7 @@ Every line printed by `VerifyAxioms.lean` must read `does not depend on any axio
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Mathematical and systems blueprint covering Layers 1–6 operators, SRAM memory layout, C11 SIMD LUT arithmetic, analog/digital unitary split, implicit adjoints, and proof-carrying operator patches.
 - [`docs/COMPUTE_ROADMAP.md`](docs/COMPUTE_ROADMAP.md) — Gate-driven scaling plan from Scale-0 formal core through Scale-1 (`15M–30M`) multi-seed ablations, Scale-2 (`125M–350M` `Hone-0`) hardware telemetry, Scale-3 open weights & C11 edge runtime, and Scale-4 deep-horizon probes.
 - [`lean/`](lean/) — Zero-axiom Pure-`Init` Lean `4.36.0` formal certificate suite (`HoneCore`, `103/103` theorems).
+- [`docs/SEALS.json`](docs/SEALS.json), [`prereg/`](prereg/), [`tools/`](tools/) — Seal ledger, machine-readable `H1–H14` gates, and the checkers that enforce them ([`docs/GATE_CHECKS.md`](docs/GATE_CHECKS.md)).
 
 ---
 

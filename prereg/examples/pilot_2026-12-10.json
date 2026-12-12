@@ -1,0 +1,30 @@
+{
+  "source": "PR #4 at 17528ad, benchmarks/results_scale1_dec10.json (single-seed pilot, 19.66M tokens per LM arm). Derived values are computed from that file as described in each note.",
+  "scale": "scale1",
+  "seeds": 1,
+  "hypotheses": {
+    "H2": {
+      "metrics": {
+        "ppl_degradation_pct_vs_fp16_at_2bit_or_ternary": 9.97,
+        "rel_ppl_reduction_pct_vs_ungauged_null_at_2bit_or_ternary": 24.16
+      },
+      "notes": "Hone-Full-Ternary 41.644 vs Hone-Full-BF16 37.868 (BF16 stands in for FP16) and vs Null-H6-EuclideanTernary 54.913. No 2.1-2.6 bpw arm was run, so the kill gate has no data."
+    },
+    "H3": {
+      "metrics": {"mean_flop_saving_pct_vs_fixed_depth_null": -3.43},
+      "notes": "Hone-Full-BF16 39.2M FLOPs/tok vs Null-H3H4-FixedDepth 37.9M; accuracy was not matched (PPL 37.868 vs 37.541)."
+    },
+    "H5": {
+      "metrics": {"val_ppl_regression_pct": 0.42, "hard_boundary_gain_pp_vs_flat_ce_null": 0.0},
+      "notes": "LM 37.868 vs Null-H5-UniformCE 37.708. Suite B overall accuracy 0.474 in both arms; with one supervised token per sequence the weighting is identically 1, so the two arms are the same computation there. No scrambled-weight null was run."
+    },
+    "H7": {
+      "metrics": {"retained_base_accuracy_pct": 80.22},
+      "notes": "Anchor accuracy 0.4772 before and 0.3828 after adaptation (wishart_orth). No random-orthogonal null was run."
+    },
+    "H11": {
+      "metrics": {"val_ppl_loss_pct_vs_dense_core": 60.61},
+      "notes": "Unlock-H11-Butterfly 60.821 vs Hone-Full-BF16 37.868; the comparison arm is not iso-FLOP (5.68x fewer FLOPs). No low-rank or pruned null was run."
+    }
+  }
+}

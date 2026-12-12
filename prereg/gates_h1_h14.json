@@ -1,0 +1,631 @@
+{
+  "schema": "hone-gates-v1",
+  "source": {
+    "file": "docs/PREREGISTRATION.md",
+    "section": "3",
+    "sealed_bytes": 35942,
+    "sealed_sha256": "9c006412158d58d0b05be96062cd007c85626c25ac2d5c96cd1e267e650d4c41"
+  },
+  "about": "Machine-readable transcription of the H1-H14 kill gates and promotion criteria. The *_text fields are copied byte for byte from the sealed text (tools/tests check this). The kill/promotion lists are this file's reading of that text: the sealed text is the authority, and where the two disagree this file is wrong.",
+  "semantics": {
+    "kill": "any condition true => kill gate met",
+    "promotion": "all conditions true, on at least min_seeds seeds => promoted"
+  },
+  "min_seeds": {
+    "scale1": 5,
+    "scale2": 3
+  },
+  "gates": {
+    "H1": {
+      "mechanism": "Decoupled Addressable Memory vs Compact Core",
+      "nulls_text": "Iso-total-byte dense Transformer + **Dense-Memory Null** (same byte budget placed in dense MLP width without sparse addressing).",
+      "kill_text": "**Kill** if decoupled core loses $> 2.0\\text{ pp}$ on held-out reasoning or $> 3.0\\text{ pp}$ on long-tail recall vs iso-byte dense null across seeds.",
+      "promotion_text": "$\\ge 2.0\\times$ smaller active SRAM core with non-inferior reasoning ($\\Delta \\ge -0.5\\text{ pp}$) and $\\ge +3.0\\text{ pp}$ recall/byte vs dense null ($p_{\\mathrm{Holm}} < 0.05$).",
+      "kill": [
+        {
+          "metric": "reasoning_delta_pp_vs_dense_null",
+          "op": "<",
+          "value": -2.0,
+          "desc": "held-out reasoning accuracy, decoupled core minus iso-byte dense null, percentage points"
+        },
+        {
+          "metric": "longtail_recall_delta_pp_vs_dense_null",
+          "op": "<",
+          "value": -3.0,
+          "desc": "long-tail recall, decoupled core minus iso-byte dense null, percentage points"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "active_core_reduction_x",
+          "op": ">=",
+          "value": 2.0,
+          "desc": "active SRAM core size, dense null divided by decoupled core"
+        },
+        {
+          "metric": "reasoning_delta_pp_vs_dense_null",
+          "op": ">=",
+          "value": -0.5,
+          "desc": "held-out reasoning accuracy delta, percentage points"
+        },
+        {
+          "metric": "recall_per_byte_delta_pp_vs_dense_null",
+          "op": ">=",
+          "value": 3.0,
+          "desc": "recall per byte, decoupled core minus dense null, percentage points"
+        },
+        {
+          "metric": "p_holm",
+          "op": "<",
+          "value": 0.05,
+          "desc": "Holm-Bonferroni adjusted p-value across hypotheses"
+        }
+      ]
+    },
+    "H2": {
+      "mechanism": "Canonical $S^{d-1}$ Gauge + `0-bpw` RoPE Key-Bias & Poisson Init",
+      "nulls_text": "Standard RMSNorm/RoPE Transformer + **Un-Gauged Euclidean Quantisation Null** (identical PTQ/QAT bit-width without $S^{d-1}$ norm-fixing or key-bias split).",
+      "kill_text": "**Kill** if 2.1–2.6 bpw perplexity degrades $> 15\\%$ over FP16 baseline or fails to beat un-gauged null by $\\ge 20\\%$ relative PPL reduction.",
+      "promotion_text": "2-bit/ternary quantised PPL within $\\le 8\\%$ of FP16 AND $\\ge 25\\%$ relative PPL improvement over un-gauged null ($p_{\\mathrm{Holm}} < 0.05$).",
+      "kill": [
+        {
+          "metric": "ppl_degradation_pct_vs_fp16_at_2p1_2p6_bpw",
+          "op": ">",
+          "value": 15.0,
+          "desc": "perplexity at 2.1-2.6 bits per weight relative to the FP16 baseline, percent worse"
+        },
+        {
+          "metric": "rel_ppl_reduction_pct_vs_ungauged_null_at_2p1_2p6_bpw",
+          "op": "<",
+          "value": 20.0,
+          "desc": "relative perplexity reduction against the un-gauged null at the same bit width, percent"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "ppl_degradation_pct_vs_fp16_at_2bit_or_ternary",
+          "op": "<=",
+          "value": 8.0,
+          "desc": "2-bit or ternary perplexity relative to FP16, percent worse"
+        },
+        {
+          "metric": "rel_ppl_reduction_pct_vs_ungauged_null_at_2bit_or_ternary",
+          "op": ">=",
+          "value": 25.0,
+          "desc": "relative perplexity reduction against the un-gauged null, percent"
+        },
+        {
+          "metric": "p_holm",
+          "op": "<",
+          "value": 0.05,
+          "desc": "Holm-Bonferroni adjusted p-value across hypotheses"
+        }
+      ]
+    },
+    "H3": {
+      "mechanism": "Adaptive-Depth Contractive Iteration & Residual Halting",
+      "nulls_text": "Iso-FLOP unrolled Transformer + **Fixed-Depth Loop Null** (identical weight-tied $T_\\theta$ run for fixed mean steps $\\bar{K}$ with no adaptive halting).",
+      "kill_text": "**Kill** if residual halting diverges ($\\|x_{k+1}-x_k\\|$ non-monotone on $> 5\\%$ tokens) OR fails to save $\\ge 15\\%$ mean FLOPs at matched accuracy vs fixed-depth loop null.",
+      "promotion_text": "$\\ge 20\\%$ mean FLOP reduction at matched or better held-out accuracy vs fixed-depth null AND positive correlation ($r \\ge 0.5$) between halting depth $K$ and ground-truth task difficulty.",
+      "kill": [
+        {
+          "metric": "nonmonotone_residual_token_pct",
+          "op": ">",
+          "value": 5.0,
+          "desc": "share of tokens whose residual norm is non-monotone across iterations, percent"
+        },
+        {
+          "metric": "mean_flop_saving_pct_vs_fixed_depth_null",
+          "op": "<",
+          "value": 15.0,
+          "desc": "mean FLOPs saved against the fixed-depth loop null at matched accuracy, percent"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "mean_flop_saving_pct_vs_fixed_depth_null",
+          "op": ">=",
+          "value": 20.0,
+          "desc": "mean FLOPs saved against the fixed-depth loop null, percent"
+        },
+        {
+          "metric": "accuracy_delta_pp_vs_fixed_depth_null",
+          "op": ">=",
+          "value": 0.0,
+          "desc": "held-out accuracy, adaptive minus fixed-depth null, percentage points"
+        },
+        {
+          "metric": "halting_depth_difficulty_corr_r",
+          "op": ">=",
+          "value": 0.5,
+          "desc": "correlation between halting depth K and ground-truth task difficulty"
+        }
+      ]
+    },
+    "H4": {
+      "mechanism": "Continuous Latent Refinement Buffer + Discrete Codec",
+      "nulls_text": "Iso-FLOP discrete autoregressive Transformer + **Single-Step Codec Null** ($K=1$ latent step with extra codec width matching FLOPs).",
+      "kill_text": "**Kill** if $K > 1$ continuous latent refinement fails to outperform single-step codec null by $\\ge +2.0\\text{ pp}$ on held-out multi-step benchmarks.",
+      "promotion_text": "$\\ge +4.0\\text{ pp}$ accuracy over single-step null and $\\ge 25\\%$ fewer emitted tokens at matched accuracy vs discrete CoT baseline ($p_{\\mathrm{Holm}} < 0.05$).",
+      "kill": [
+        {
+          "metric": "multistep_accuracy_delta_pp_vs_single_step_null",
+          "op": "<",
+          "value": 2.0,
+          "desc": "held-out multi-step accuracy, K>1 minus single-step codec null, percentage points"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "multistep_accuracy_delta_pp_vs_single_step_null",
+          "op": ">=",
+          "value": 4.0,
+          "desc": "same quantity, promotion threshold"
+        },
+        {
+          "metric": "emitted_token_reduction_pct_vs_discrete_cot",
+          "op": ">=",
+          "value": 25.0,
+          "desc": "emitted tokens saved at matched accuracy against the discrete chain-of-thought baseline, percent"
+        },
+        {
+          "metric": "p_holm",
+          "op": "<",
+          "value": 0.05,
+          "desc": "Holm-Bonferroni adjusted p-value across hypotheses"
+        }
+      ]
+    },
+    "H5": {
+      "mechanism": "Failure-Boundary / Surprise-Weighted MDL Objective",
+      "nulls_text": "Standard flat cross-entropy + **Flat-CE Null** (identical compute budget with $w_{it} \\equiv 1$) and **Scrambled-Weight Null** (random permutation of $w_{it}$ across positions).",
+      "kill_text": "**Kill** if general validation PPL regresses $> 1.5\\%$ OR hard-boundary accuracy gain over flat-CE / scrambled-weight nulls is $< +1.5\\text{ pp}$.",
+      "promotion_text": "$\\ge +3.0\\text{ pp}$ held-out accuracy gain and $\\ge 3.0\\text{ pp}$ commission-error drop over both flat-CE and scrambled-weight nulls with $\\le 0.5\\%$ PPL overhead ($p_{\\mathrm{Holm}} < 0.05$).",
+      "kill": [
+        {
+          "metric": "val_ppl_regression_pct",
+          "op": ">",
+          "value": 1.5,
+          "desc": "general validation perplexity relative to flat cross-entropy, percent worse"
+        },
+        {
+          "metric": "hard_boundary_gain_pp_vs_flat_ce_null",
+          "op": "<",
+          "value": 1.5,
+          "desc": "hard-boundary accuracy gain over the flat-CE null, percentage points"
+        },
+        {
+          "metric": "hard_boundary_gain_pp_vs_scrambled_null",
+          "op": "<",
+          "value": 1.5,
+          "desc": "hard-boundary accuracy gain over the scrambled-weight null, percentage points"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "hard_boundary_gain_pp_vs_flat_ce_null",
+          "op": ">=",
+          "value": 3.0,
+          "desc": "held-out accuracy gain over the flat-CE null, percentage points"
+        },
+        {
+          "metric": "hard_boundary_gain_pp_vs_scrambled_null",
+          "op": ">=",
+          "value": 3.0,
+          "desc": "held-out accuracy gain over the scrambled-weight null, percentage points"
+        },
+        {
+          "metric": "commission_error_drop_pp_vs_flat_ce_null",
+          "op": ">=",
+          "value": 3.0,
+          "desc": "commission-error drop against the flat-CE null, percentage points"
+        },
+        {
+          "metric": "commission_error_drop_pp_vs_scrambled_null",
+          "op": ">=",
+          "value": 3.0,
+          "desc": "commission-error drop against the scrambled-weight null, percentage points"
+        },
+        {
+          "metric": "val_ppl_regression_pct",
+          "op": "<=",
+          "value": 0.5,
+          "desc": "perplexity overhead, percent"
+        },
+        {
+          "metric": "p_holm",
+          "op": "<",
+          "value": 0.05,
+          "desc": "Holm-Bonferroni adjusted p-value across hypotheses"
+        }
+      ]
+    },
+    "H6": {
+      "mechanism": "Native Low-Bit Spherical Voronoi / Ternary SRAM Kernel",
+      "nulls_text": "Standard FP16 and INT8 GEMV CPU runtimes (`llama.cpp`/BLAS reference) + **Naive Unpacked Ternary Null** (scalar float multiply with $\\{-1,0,+1\\}$ weights).",
+      "kill_text": "**Kill** if verified C11 SIMD kernel achieves $< 1.8\\times$ wall-clock speedup over INT8 reference or $> 10^{-4}$ numerical divergence against exact $\\mathbb{Z}/\\mathbb{Q}$ oracle.",
+      "promotion_text": "Exact bit-for-bit oracle agreement on integer arithmetic, $\\ge 2.5\\times$ tok/s over INT8, and $\\ge 2.0\\times$ J/tok reduction measured via hardware power telemetry.",
+      "kill": [
+        {
+          "metric": "wallclock_speedup_x_vs_int8",
+          "op": "<",
+          "value": 1.8,
+          "desc": "wall-clock speedup of the C11 SIMD kernel over the INT8 reference"
+        },
+        {
+          "metric": "oracle_max_divergence",
+          "op": ">",
+          "value": 0.0001,
+          "desc": "largest numerical divergence against the exact integer/rational oracle"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "integer_oracle_bit_exact",
+          "op": "==",
+          "value": true,
+          "desc": "bit-for-bit agreement with the exact oracle on integer arithmetic"
+        },
+        {
+          "metric": "wallclock_speedup_x_vs_int8",
+          "op": ">=",
+          "value": 2.5,
+          "desc": "tokens per second over INT8"
+        },
+        {
+          "metric": "joules_per_token_reduction_x",
+          "op": ">=",
+          "value": 2.0,
+          "desc": "J/tok reduction measured by hardware power telemetry"
+        }
+      ]
+    },
+    "H7": {
+      "mechanism": "Wishart-Pullback Orthogonal Micro-Plasticity Adapters",
+      "nulls_text": "Unconstrained LoRA + **Un-Damped $a=0$ Pullback Null** and **Random-Orthogonal Subspace Null** (matched rank $r$, random projector).",
+      "kill_text": "**Kill** if Wishart-projected adapter retains $< 95\\%$ of base accuracy OR fails to beat both $a=0$ and random-orthogonal nulls on target-vs-retention Pareto frontier.",
+      "promotion_text": "$\\ge 98\\%$ retained-domain accuracy with $\\ge 90\\%$ of unconstrained target-skill gain, beating both $a=0$ and random-orthogonal nulls ($p_{\\mathrm{Holm}} < 0.05$).",
+      "kill": [
+        {
+          "metric": "retained_base_accuracy_pct",
+          "op": "<",
+          "value": 95.0,
+          "desc": "retained-domain accuracy after adaptation as a share of base accuracy, percent"
+        },
+        {
+          "metric": "beats_a0_null_on_pareto",
+          "op": "==",
+          "value": false,
+          "desc": "whether the adapter beats the un-damped a=0 null on the target-vs-retention frontier"
+        },
+        {
+          "metric": "beats_random_orthogonal_null_on_pareto",
+          "op": "==",
+          "value": false,
+          "desc": "whether the adapter beats the random-orthogonal subspace null on the same frontier"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "retained_base_accuracy_pct",
+          "op": ">=",
+          "value": 98.0,
+          "desc": "retained-domain accuracy, percent of base"
+        },
+        {
+          "metric": "target_gain_pct_of_unconstrained",
+          "op": ">=",
+          "value": 90.0,
+          "desc": "target-skill gain as a share of the unconstrained LoRA gain, percent"
+        },
+        {
+          "metric": "beats_a0_null_on_pareto",
+          "op": "==",
+          "value": true,
+          "desc": "beats the a=0 null"
+        },
+        {
+          "metric": "beats_random_orthogonal_null_on_pareto",
+          "op": "==",
+          "value": true,
+          "desc": "beats the random-orthogonal null"
+        },
+        {
+          "metric": "p_holm",
+          "op": "<",
+          "value": 0.05,
+          "desc": "Holm-Bonferroni adjusted p-value across hypotheses"
+        }
+      ]
+    },
+    "H8": {
+      "mechanism": "Algebraic Fast-Weight Compilation (Woodbury Rank-$r$)",
+      "nulls_text": "Full sliding-window KV attention + **Naive KV-Eviction Null** (identical fixed byte budget using LRU/heavy-hitter eviction without Woodbury compilation).",
+      "kill_text": "**Kill** if long-context retrieval drops $> 5\\text{ pp}$ vs matched-byte KV eviction OR post-unload divergence from base model exceeds $10^{-6}$ in FP32.",
+      "promotion_text": "$\\ge +5\\text{ pp}$ long-context recall over matched-byte KV-eviction null at $\\ge 3\\times$ lower memory traffic for $T \\ge 8192$, with exact numerical unload reversibility.",
+      "kill": [
+        {
+          "metric": "longctx_recall_delta_pp_vs_kv_eviction_null",
+          "op": "<",
+          "value": -5.0,
+          "desc": "long-context retrieval, Woodbury minus matched-byte KV eviction, percentage points"
+        },
+        {
+          "metric": "post_unload_divergence_fp32",
+          "op": ">",
+          "value": 1e-06,
+          "desc": "divergence from the base model after unloading the compiled document, FP32"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "longctx_recall_delta_pp_vs_kv_eviction_null",
+          "op": ">=",
+          "value": 5.0,
+          "desc": "long-context recall over the matched-byte KV-eviction null, percentage points"
+        },
+        {
+          "metric": "memory_traffic_reduction_x_at_T_ge_8192",
+          "op": ">=",
+          "value": 3.0,
+          "desc": "memory traffic reduction for context length T >= 8192"
+        },
+        {
+          "metric": "unload_exactly_reversible",
+          "op": "==",
+          "value": true,
+          "desc": "exact numerical unload reversibility"
+        }
+      ]
+    },
+    "H9": {
+      "mechanism": "Multigrid / Coarse-to-Fine Renormalisation Refinement",
+      "nulls_text": "Standard causal Transformer + **Single-Scale Parallel Refinement Null** (same non-autoregressive step count without coarse-grid restriction/prolongation).",
+      "kill_text": "**Kill** if V-cycle fails to beat single-scale parallel null by $\\ge +3\\text{ pp}$ on long-range constraint tasks or fails empirical sub-quadratic wall-clock scaling.",
+      "promotion_text": "$\\ge +5\\text{ pp}$ accuracy over single-scale null on global-invariant tasks (syntax/type/graph parity) with verified $O(N^{1+\\delta})$ ($\\delta < 0.25$) latency scaling.",
+      "kill": [
+        {
+          "metric": "longrange_accuracy_delta_pp_vs_single_scale_null",
+          "op": "<",
+          "value": 3.0,
+          "desc": "long-range constraint accuracy, V-cycle minus single-scale parallel null, percentage points"
+        },
+        {
+          "metric": "wallclock_scaling_subquadratic",
+          "op": "==",
+          "value": false,
+          "desc": "whether wall-clock scaling is empirically sub-quadratic"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "longrange_accuracy_delta_pp_vs_single_scale_null",
+          "op": ">=",
+          "value": 5.0,
+          "desc": "accuracy over the single-scale null on global-invariant tasks, percentage points"
+        },
+        {
+          "metric": "latency_scaling_exponent_minus_one",
+          "op": "<",
+          "value": 0.25,
+          "desc": "delta in the fitted latency scaling O(N^(1+delta))"
+        }
+      ]
+    },
+    "H10": {
+      "mechanism": "Data-Gauge Quotient Training",
+      "nulls_text": "Identical model trained on raw un-canonicalised corpus + **Data-Augmentation Null** (same compute spent on random equivalence-preserving augmentations instead of quotienting).",
+      "kill_text": "**Kill** if canonicalised training fails to reach baseline validation accuracy in $\\le 0.85\\times$ tokens OR loses $> 1\\text{ pp}$ on raw un-canonicalised test inputs after wrap-around $Q(\\cdot)$.",
+      "promotion_text": "$\\ge 25\\%$ fewer training tokens to reach target accuracy AND $\\ge +3\\text{ pp}$ OOD structural invariance vs both raw and augmentation nulls ($p_{\\mathrm{Holm}} < 0.05$).",
+      "kill": [
+        {
+          "metric": "tokens_to_baseline_accuracy_ratio",
+          "op": ">",
+          "value": 0.85,
+          "desc": "training tokens needed to reach baseline validation accuracy, canonicalised over raw"
+        },
+        {
+          "metric": "raw_input_accuracy_delta_pp",
+          "op": "<",
+          "value": -1.0,
+          "desc": "accuracy on raw un-canonicalised test inputs after wrap-around Q, percentage points"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "tokens_to_baseline_accuracy_ratio",
+          "op": "<=",
+          "value": 0.75,
+          "desc": "at least 25% fewer training tokens to reach target accuracy"
+        },
+        {
+          "metric": "ood_invariance_gain_pp_vs_raw_null",
+          "op": ">=",
+          "value": 3.0,
+          "desc": "out-of-distribution structural invariance over raw training, percentage points"
+        },
+        {
+          "metric": "ood_invariance_gain_pp_vs_augmentation_null",
+          "op": ">=",
+          "value": 3.0,
+          "desc": "the same over the data-augmentation null, percentage points"
+        },
+        {
+          "metric": "p_holm",
+          "op": "<",
+          "value": 0.05,
+          "desc": "Holm-Bonferroni adjusted p-value across hypotheses"
+        }
+      ]
+    },
+    "H11": {
+      "mechanism": "Fast Structured Orthogonal Butterfly / Cayley Operators",
+      "nulls_text": "Dense $O(d^2)$ refinement core + **Unstructured Magnitude-Pruned / Low-Rank Null** (exact same active parameter count without structured $O(d)$ orthogonality).",
+      "kill_text": "**Kill** if structured orthogonal blocks lose $> 2.5\\%$ validation PPL vs iso-FLOP dense core OR underperform iso-parameter low-rank/pruned null.",
+      "promotion_text": "Within $\\le 1.5\\%$ PPL of full dense core while beating iso-parameter low-rank null by $\\ge 5\\%$ relative PPL and cutting weight DRAM traffic $\\ge 4\\times$ at Scale-1 ($\\ge 16\\times$ at Scale-2).",
+      "kill": [
+        {
+          "metric": "val_ppl_loss_pct_vs_dense_core",
+          "op": ">",
+          "value": 2.5,
+          "desc": "validation perplexity relative to the iso-FLOP dense core, percent worse"
+        },
+        {
+          "metric": "beats_iso_param_lowrank_or_pruned_null",
+          "op": "==",
+          "value": false,
+          "desc": "whether the structured blocks beat the iso-parameter low-rank/pruned null"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "val_ppl_loss_pct_vs_dense_core",
+          "op": "<=",
+          "value": 1.5,
+          "desc": "perplexity relative to the full dense core, percent worse"
+        },
+        {
+          "metric": "rel_ppl_gain_pct_vs_lowrank_null",
+          "op": ">=",
+          "value": 5.0,
+          "desc": "relative perplexity gain over the iso-parameter low-rank null, percent"
+        },
+        {
+          "metric": "weight_traffic_reduction_x",
+          "op": ">=",
+          "value_by_scale": {
+            "scale1": 4.0,
+            "scale2": 16.0
+          },
+          "desc": "weight DRAM traffic reduction (4x at Scale-1, 16x at Scale-2)"
+        }
+      ]
+    },
+    "H12": {
+      "mechanism": "Delta-Sparse / Event-Driven Predictive Refinement",
+      "nulls_text": "Dense full-state iterative loop + **Random Coordinate-Masking Null** (identical per-step sparsity ratio selected uniformly at random).",
+      "kill_text": "**Kill** if $\\ge 50\\%$ active sparsity degrades accuracy by $> 1.0\\text{ pp}$ OR fails to beat random coordinate-masking null by $\\ge +2.5\\text{ pp}$ at matched sparsity.",
+      "promotion_text": "$\\ge 55\\%$ average MAC reduction across iterations $k \\ge 2$ with $\\le 0.3\\text{ pp}$ accuracy delta and $\\ge +3.0\\text{ pp}$ margin over random-masking null ($p_{\\mathrm{Holm}} < 0.05$).",
+      "kill": [
+        {
+          "metric": "accuracy_drop_pp_at_50pct_sparsity",
+          "op": ">",
+          "value": 1.0,
+          "desc": "accuracy lost at >= 50% active sparsity, percentage points"
+        },
+        {
+          "metric": "accuracy_delta_pp_vs_random_masking_null",
+          "op": "<",
+          "value": 2.5,
+          "desc": "accuracy over the random coordinate-masking null at matched sparsity, percentage points"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "mean_mac_reduction_pct_k_ge_2",
+          "op": ">=",
+          "value": 55.0,
+          "desc": "average MAC reduction across iterations k >= 2, percent"
+        },
+        {
+          "metric": "accuracy_drop_pp_at_50pct_sparsity",
+          "op": "<=",
+          "value": 0.3,
+          "desc": "accuracy delta, percentage points"
+        },
+        {
+          "metric": "accuracy_delta_pp_vs_random_masking_null",
+          "op": ">=",
+          "value": 3.0,
+          "desc": "margin over the random-masking null, percentage points"
+        },
+        {
+          "metric": "p_holm",
+          "op": "<",
+          "value": 0.05,
+          "desc": "Holm-Bonferroni adjusted p-value across hypotheses"
+        }
+      ]
+    },
+    "H13": {
+      "mechanism": "Alternating Neuro-Algebraic Proximal Splitting",
+      "nulls_text": "Unconstrained refinement loop + **Post-Hoc Rejection/Tool-Retry Null** (identical verifier budget applied only after full decoding).",
+      "kill_text": "**Kill** if in-loop proximal projection breaks convergence (oscillation on $> 3\\%$ tasks) OR fails to beat post-hoc rejection null at matched verifier calls.",
+      "promotion_text": "$100\\%$ hard constraint satisfaction on certified invariant suites AND $\\ge +5\\text{ pp}$ pass@1 over post-hoc rejection null at identical verifier call budget.",
+      "kill": [
+        {
+          "metric": "oscillating_task_pct",
+          "op": ">",
+          "value": 3.0,
+          "desc": "share of tasks on which in-loop projection oscillates, percent"
+        },
+        {
+          "metric": "beats_posthoc_rejection_null",
+          "op": "==",
+          "value": false,
+          "desc": "whether in-loop projection beats the post-hoc rejection null at matched verifier calls"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "hard_constraint_satisfaction_pct",
+          "op": ">=",
+          "value": 100.0,
+          "desc": "hard constraint satisfaction on certified invariant suites, percent"
+        },
+        {
+          "metric": "pass_at_1_delta_pp_vs_posthoc_null",
+          "op": ">=",
+          "value": 5.0,
+          "desc": "pass@1 over the post-hoc rejection null at identical verifier budget, percentage points"
+        }
+      ]
+    },
+    "H14": {
+      "mechanism": "$O(1)$-Memory Implicit Fixed-Point Training & Proof-Carrying Patches",
+      "nulls_text": "Unrolled $K$-step BPTT + **Truncated 1-Step BPTT Null** (for training) and **Uncertified Naive Patch-Sum Null** (for multi-skill composition).",
+      "kill_text": "**Kill** if implicit adjoint diverges or trails full BPTT by $> 2\\%$ PPL at $K \\ge 8$, OR if composing 4 certified patches degrades any retained skill by $> 2\\text{ pp}$.",
+      "promotion_text": "Within $\\le 0.5\\%$ PPL of full BPTT at $\\ge 4\\times$ lower peak activation memory ($K \\ge 8$), AND $\\le 0.5\\text{ pp}$ cross-skill interference across 4 composed KB-sized patches vs uncertified null.",
+      "kill": [
+        {
+          "metric": "implicit_adjoint_diverged",
+          "op": "==",
+          "value": true,
+          "desc": "whether implicit-adjoint training diverges"
+        },
+        {
+          "metric": "ppl_gap_pct_vs_full_bptt_at_K_ge_8",
+          "op": ">",
+          "value": 2.0,
+          "desc": "perplexity relative to full BPTT at K >= 8, percent worse"
+        },
+        {
+          "metric": "max_retained_skill_drop_pp_with_4_patches",
+          "op": ">",
+          "value": 2.0,
+          "desc": "largest drop on any retained skill after composing 4 certified patches, percentage points"
+        }
+      ],
+      "promotion": [
+        {
+          "metric": "ppl_gap_pct_vs_full_bptt_at_K_ge_8",
+          "op": "<=",
+          "value": 0.5,
+          "desc": "perplexity relative to full BPTT, percent worse"
+        },
+        {
+          "metric": "peak_activation_memory_reduction_x_at_K_ge_8",
+          "op": ">=",
+          "value": 4.0,
+          "desc": "peak activation memory reduction at K >= 8"
+        },
+        {
+          "metric": "cross_skill_interference_pp_with_4_patches",
+          "op": "<=",
+          "value": 0.5,
+          "desc": "cross-skill interference across 4 composed patches, percentage points"
+        }
+      ]
+    }
+  }
+}
