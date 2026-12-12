@@ -1,0 +1,11 @@
+name = "braided_mla_rope_flash"
+defaultTargets = ["BraidedMlaRopeFlash", "VerifyAxioms"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "BraidedMlaRopeFlash"
+
+[[lean_lib]]
+name = "VerifyAxioms"
