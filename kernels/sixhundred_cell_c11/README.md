@@ -1,16 +1,17 @@
 # Register-Resident C11 AVX-512 `600-Cell+8` (`2.0000 bpw`, `1 KiB` LUT) Kernel
 
-Packing four weights into one byte (`2.0000 bpw`) usually forces an unattractive choice between independent `2`-bit scalar levels (`{-1.51, -0.45, +0.45, +1.51}`) that waste spherical volume in $\mathbb{R}^4$ and multi-kilobyte vector codebooks that spill out of registers into L1D port contention. On $S^3 \subset \mathbb{R}^4$, the `120` vertices of the regular `600-cell` ($2I \subset \mathrm{SU}(2)$) saturate the Coxeter–Few–Rogers simplex covering bound with worst-case squared cosine $\frac{7 + 3\sqrt{5}}{16} \approx 0.8568$, and adding `8` antipodal deep-hole vertices from the dual `120-cell` fills a `7`-bit directional budget (`128` unit directions) so that the remaining bit in each byte can select a two-level $\chi_4$ radial gain (`{1.356056, 2.430043}`). Because `256` states in $\mathbb{R}^4$ occupy exactly `256 × 4 B = 1,024 B` (`1.000 KiB`) when quantised to signed `int8` (or `+128`-biased `uint8`), the entire codebook fits permanently inside `16` AVX-512 `ZMM` registers (`4` coordinate planes × `4` registers per plane), turning decode into in-register `vpermt2b` byte permutations fed directly into `vpdpbusd` VNNI dot products without touching L1 data cache for table lookups.
+Packing four weights into one byte (`2.0000 bpw`) usually forces an unattractive trade between independent `2`-bit scalar levels (`{-1.51, -0.45, +0.45, +1.51}`) that waste spherical volume in $\mathbb{R}^4$ and multi-kilobyte vector codebooks that spill out of registers into L1D port contention. On $S^3 \subset \mathbb{R}^4$, the `120` vertices of the regular `600-cell` ($2I \subset \mathrm{SU}(2)$) saturate the Coxeter–Few–Rogers simplex covering bound with worst-case squared cosine $\frac{7 + 3\sqrt{5}}{16} \approx 0.8568$, and adding `8` antipodal deep-hole vertices from the dual `120-cell` fills a `7`-bit directional budget (`128` unit directions) so the remaining bit in each byte selects a two-level $\chi_4$ radial gain (`{1.356056, 2.430043}`). Because `256` states in $\mathbb{R}^4$ occupy `256 × 4 B = 1,024 B` (`1.000 KiB`) when quantised to signed `int8` (or `+128`-biased `uint8`), the entire codebook fits inside `16` AVX-512 `ZMM` registers (`4` coordinate planes × `4` registers per plane), decoding through in-register `vpermt2b` byte permutations into `vpdpbusd` VNNI dot products without touching L1 data cache for table lookups.
 
 ## Codebook Geometry and Register Execution
 
 Each packed byte `b = (g << 7) | dir7` indexes one `4D` vector $c_b \in \mathbb{R}^4$:
 
 1. **Directional shell (`dir7` $\in \{0,\dots,127\}$):** `8` signed coordinate axes ($\pm e_i$), `16` half-integer vertices ($\frac{1}{2}(\pm 1, \pm 1, \pm 1, \pm 1)$), `96` even permutations of $\frac{1}{2}(\pm \varphi, \pm 1, \pm \varphi^{-1}, 0)$ with $\varphi = \frac{1+\sqrt{5}}{2}$, and `8` antipodal deep holes proportional to $\pm(7+3\sqrt{5}, \pm(1+\sqrt{5}), \pm(1+\sqrt{5}), \pm(1+\sqrt{5}))$ with an even number of minus signs on the last three coordinates.
-2. **Radial $\chi_4$ shell (`g` $\in \{0, 1\}$):** Two radial levels $\{1.356056, 2.430043\}$ scaled by `Q_SCALE = 52.0` and rounded to signed `int8` (`[-126, +126]`), with canonical `1,024 B` LUT SHA-256 `88020fd70bde699f4813711d554133be5915ee1b9d819bdfa499980e4211e04d`.
-3. **In-register AVX-512 VBMI + VNNI inner loop (`sixhundred_cell_c11.c`):** A `64`-byte load of packed indices (`256` weights across `64` `4D` blocks) reconstructs all four `+128`-biased `uint8` coordinate planes through two `_mm512_permutex2var_epi8` (`vpermt2b`) instructions and one `bit-7` mask blend per plane, interleaves `(c0, c1, c2, c3)` in register (`vpunpcklbw`/`vpunpckhbw`, `vpunpcklwd`/`vpunpckhwd`), and accumulates four rows simultaneously with `_mm512_dpbusd_epi32` (`vpdpbusd`), subtracting $128 \sum_j x_{q,j}$ once per row at epilogue so the C11 scalar fallback and the AVX-512 VBMI+VNNI path agree to `0` ULP.
+2. **Radial $\chi_4$ shell (`g` $\in \{0, 1\}$):** Two radial levels $\{1.356056, 2.430043\}$ scaled by `Q_SCALE = 52.0` and rounded to signed `int8` (`[-126, +126]`), with canonical `1,024 B` LUT SHA-256 `88020fd70bde699f4813711d554133be5915ee1b9d819bdfa499980e4211e04d`. Tables initialize once through `pthread_once`, and both `shc_get_lut_i8()` and `shc_get_codebook_f32()` observe that same initialization guarantee.
+3. **In-register AVX-512 VBMI + VNNI inner loop (`sixhundred_cell_c11.c`):** A `64`-byte load of packed indices (`256` weights across `64` `4D` blocks) reconstructs all four `+128`-biased `uint8` coordinate planes through two `_mm512_permutex2var_epi8` (`vpermt2b`) instructions and one `bit-7` mask blend per plane, and accumulates four rows simultaneously with `_mm512_dpbusd_epi32` (`vpdpbusd`), subtracting $128 \sum_j x_{q,j}$ once per row at epilogue so the C11 scalar fallback and the AVX-512 VBMI+VNNI path agree to `0` ULP.
+4. **Defensive packed-ternary boundary checks:** Packed `5`-trit ternary APIs (`shc_dequantize_ternary_5trit`, `shc_gemv_ternary_5trit_f32`, and `shc_bench_layer_suite_us`) validate that every packed byte is `< 243` before executing, and the tiled ternary lookup rows allocate `256` slots with `243..255` zeroed as defense-in-depth so no row path can read out of bounds.
 
-## Multi-Seed Distortion Verification (`5` Seeds, `1,024 × 1,024` Gaussian Projections)
+## Multi-Seed Distortion Verification (`5` Seeds, `1,024` / `2,496` / `896` Gaussian Projections)
 
 Across five independent seeds (`42`, `137`, `2026`, `202612`, `99991`), `600-cell+8` (`2.0000 bpw` payload, `2.03125 bpw` including one `FP32` row scale per `1,024` columns) lowers mean squared error on every seed relative to both `5`-trit packed `Hone-0` ternary (`1.6000 bpw`) and equal-bit scalar `2`-bit Lloyd–Max (`2.0000 bpw`), while trailing `Q2_K` (`84 B / 256w = 2.6250 bpw`), which spends `31.25%` more bits on `16`-weight affine scales and minima:
 
@@ -22,50 +23,63 @@ Across five independent seeds (`42`, `137`, `2026`, `202612`, `99991`), `600-cel
 | `202612` | `0.105645` | `0.191352` | `0.116853` | `0.076207` | `-44.79%` | `-9.59%` |
 | `99991` | `0.105789` | `0.191683` | `0.117611` | `0.076392` | `-44.81%` | `-10.05%` |
 
-## Scale-2 Layer Latency and `24 MiB` L3 Residency Benchmark
+## Synthetic Scale-2 Projection Sweep Benchmark
 
-Measured on an 8-core AVX-512 VBMI+VNNI CPU (`24 MiB` L3, `gcc -O3 -march=native -Wall -Wextra -Werror`) using a lock-free leader-rescue worker pool so OS thread preemption under multi-tenant load cannot stall barrier synchronization:
+The timing arms below are a **synthetic projection sweep** over randomly populated packed weight buffers and a fixed random input vector—**not** end-to-end token inference. They exclude attention softmax, KV cache reads/writes, RoPE, RMSNorm, sampling, and inter-layer data dependencies, and the harness does **not** record hardware LLC or DRAM performance counters. Measurements were collected on an 8-core x86-64 AVX-512 VBMI+VNNI CPU (`24 MiB` nominal L3, `gcc -std=c11 -O3 -march=native -ffp-contract=off -Wall -Wextra -Werror`) using the lock-free leader-rescue worker pool (`results_sixhundred_cell_c11.json`).
 
-### Individual Scale-2 Core Projections (Median $\mu\mathrm{s}$)
+### Individual Synthetic Scale-2 Core Projections (Median $\mu\mathrm{s}$, `35` Trials)
 
-On every core transformer projection and every thread count (`1T`, `4T`, `8T`), `600-cell+8` outruns both `5`-trit ternary `Hone-0` (`5.68x–19.75x`) and `84 B` `Q2_K` (`1.23x–2.53x`) because `4`-weight bytes avoid `256`-column `Q2_K` super-block padding (for example on `K = 2,496`, where `2,496 % 256 != 0` pads `Q2_K` to `2,560` columns while `2,496 % 4 == 0` wastes zero bytes) and decode in registers without per-subblock `4`-bit scale/min extraction:
+Across all three tested core shapes and thread counts (`1T`, `4T`, `8T`), `600-cell+8` outruns both `5`-trit ternary (`6.90x–10.92x`) and `84 B` `Q2_K` (`1.23x–1.71x`). Four-weight bytes avoid `256`-column `Q2_K` super-block padding (on `K = 2,496`, `2,496 % 256 != 0` pads `Q2_K` to `2,560` columns whereas `2,496 % 4 == 0` has zero tail waste) and decode in registers without per-subblock `4`-bit scale/min extraction:
 
-| Projection (`R × C`) | Threads | `600-Cell+8` ($\mu\mathrm{s}$) | `Q2_K` VNNI ($\mu\mathrm{s}$) | `Hone-0` `5`-Trit ($\mu\mathrm{s}$) | vs `Q2_K` | vs `Hone-0` | `600-Cell+8` (`GW/s`) |
+| Projection (`R × C`) | Threads | `600-Cell+8` ($\mu\mathrm{s}$) | `Q2_K` VNNI ($\mu\mathrm{s}$) | `5`-Trit Ternary ($\mu\mathrm{s}$) | vs `Q2_K` | vs `5`-Trit | `600-Cell+8` (`GW/s`) |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `attn_q_o` (`1024 × 1024`) | `1T` | `34.65` | `72.43` | `478.62` | `2.090x` | `13.812x` | `30.260` |
-| `attn_q_o` (`1024 × 1024`) | `4T` | `43.56` | `62.55` | `247.20` | `1.436x` | `5.675x` | `24.070` |
-| `attn_q_o` (`1024 × 1024`) | `8T` | `32.67` | `57.53` | `217.51` | `1.761x` | `6.658x` | `32.100` |
-| `ffn_down` (`1024 × 2496`) | `1T` | `142.88` | `175.98` | `1070.64` | `1.232x` | `7.493x` | `17.889` |
-| `ffn_down` (`1024 × 2496`) | `4T` | `79.68` | `179.98` | `661.08` | `2.259x` | `8.296x` | `32.075` |
-| `ffn_down` (`1024 × 2496`) | `8T` | `85.14` | `173.76` | `569.18` | `2.041x` | `6.686x` | `30.021` |
-| `ffn_gate_up` (`2496 × 1024`) | `1T` | `75.98` | `192.03` | `1500.45` | `2.527x` | `19.749x` | `33.640` |
-| `ffn_gate_up` (`2496 × 1024`) | `4T` | `73.18` | `157.02` | `762.26` | `2.146x` | `10.416x` | `34.926` |
-| `ffn_gate_up` (`2496 × 1024`) | `8T` | `69.54` | `106.95` | `468.13` | `1.538x` | `6.732x` | `36.756` |
+| `attn_q_o` (`1024 × 1024`) | `1T` | `24.84` | `40.11` | `245.24` | `1.615x` | `9.871x` | `42.206` |
+| `attn_q_o` (`1024 × 1024`) | `4T` | `9.16` | `13.46` | `77.25` | `1.469x` | `8.430x` | `114.436` |
+| `attn_q_o` (`1024 × 1024`) | `8T` | `11.11` | `13.67` | `76.59` | `1.231x` | `6.896x` | `94.407` |
+| `ffn_down` (`1024 × 2496`) | `1T` | `58.43` | `99.77` | `598.62` | `1.708x` | `10.246x` | `43.747` |
+| `ffn_down` (`1024 × 2496`) | `4T` | `23.63` | `36.57` | `187.29` | `1.547x` | `7.925x` | `108.154` |
+| `ffn_down` (`1024 × 2496`) | `8T` | `25.60` | `34.38` | `178.80` | `1.343x` | `6.984x` | `99.836` |
+| `ffn_gate_up` (`2496 × 1024`) | `1T` | `55.02` | `93.55` | `600.87` | `1.700x` | `10.921x` | `46.455` |
+| `ffn_gate_up` (`2496 × 1024`) | `4T` | `23.20` | `32.32` | `170.11` | `1.393x` | `7.331x` | `110.149` |
+| `ffn_gate_up` (`2496 × 1024`) | `8T` | `17.29` | `26.81` | `150.39` | `1.551x` | `8.700x` | `147.860` |
 
-### Full Physical Scale-2 Model Footprint Pass (`24.000 MiB` L3 Boundary)
+### Matched-Vocabulary (`32,400` Rows) Multi-Projection Synthetic Sweep (`25` Trials)
 
-Allocating every Scale-2 tensor physically without buffer aliasing exposes the cache-boundary trade-off between core `600-cell+8` weights (`15,709,952 B`) and the `32.4k` hybrid ternary memory/vocabulary projections (`6,257,024 B`):
+Allocating every Scale-2 projection buffer separately without buffer aliasing compares three **vocabulary-matched (`32,400 × 896`)** arms alongside an explicit unmatched `65,536`-row ternary reference:
 
-- **`Hone-0 v2` (`600-cell+8` core + `5`-trit `32.4k` vocab):** `21,966,976 B` (`20.9493 MiB < 24.0000 MiB` L3).
-- **`Hone-0` (`5`-trit ternary throughout, `65.5k` vocab):** `24,978,368 B` (`23.8212 MiB`).
-- **Matched-`32.4k` `Q2_K` (`84 B / 256w` throughout):** `31,938,816 B` (`30.4592 MiB > 24.0000 MiB` L3; `41.0771 MiB` at `65.5k` vocab).
+- **`Hone-0 v2` (`600-cell+8` core + `5`-trit `32.4k` vocab):** `21,966,976 B` (`20.9493 MiB` nominal).
+- **Matched-`32.4k` `5`-trit ternary (like-for-like vocab throughout):** `18,881,344 B` (`18.0067 MiB` nominal).
+- **Matched-`32.4k` `Q2_K` (`84 B / 256w` throughout):** `31,938,816 B` (`30.4592 MiB` nominal).
+- *Unmatched `65.5k`-vocab `5`-trit ternary reference:* `24,978,368 B` (`23.8212 MiB` nominal; not used for the primary speedup ratio).
 
-| Threads | `Hone-0 v2` (`20.95 MiB`, L3-resident) | `Hone-0` (`23.82 MiB`, `5`-trit) | `Q2_K` (`30.46 MiB`, L3-spill) | `Hone-0 v2` vs `Hone-0` | `Hone-0 v2` vs `Q2_K` |
-| :---: | ---: | ---: | ---: | ---: | ---: |
-| `1T` | `50,439.18 us` | `61,147.17 us` | `29,597.49 us` | `1.212x` | `0.587x` |
-| `4T` | `10,598.12 us` | `24,519.04 us` | `15,585.56 us` | `2.314x` | `1.471x` |
-| `8T` | `9,654.34 us` | `20,928.23 us` | `13,446.60 us` | `2.168x` | `1.393x` |
+| Threads | `Hone-0 v2` (`32.4k`, `20.95 MiB`) | Matched `5`-Trit (`32.4k`, `18.01 MiB`) | Matched `Q2_K` (`32.4k`, `30.46 MiB`) | `v2` vs Matched `5`-Trit | `v2` vs Matched `Q2_K` | Unmatched `65.5k` `5`-Trit (`23.82 MiB`, ref) |
+| :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `1T` | `7,756.16 us` | `21,234.12 us` | `6,381.56 us` | `2.738x` | `0.823x` | `24,950.25 us` (`3.217x`) |
+| `4T` | `3,460.35 us` | `8,583.06 us` | `2,029.18 us` | `2.480x` | `0.586x` | `9,092.30 us` (`2.628x`) |
+| `8T` | `2,023.83 us` | `5,576.55 us` | `2,210.62 us` | `2.755x` | `1.092x` | `6,198.48 us` (`3.063x`) |
 
-At `1T`, the `32,400 × 896` vocabulary projection remains in scalar `5`-trit ternary inside `Hone-0 v2` so the full checkpoint stays under `21 MiB`, making single-thread compute slower than an all-VNNI `Q2_K` pass (`50.44 ms` vs `29.60 ms`) even though every `600-cell+8` core layer is `1.23x–2.53x` faster than `Q2_K`. Once four or eight threads saturate cache bandwidth, `Q2_K`'s `30.46 MiB` footprint spills past the `24 MiB` L3 boundary into DRAM while `Hone-0 v2`'s `20.95 MiB` stays L3-resident, turning the full pass into a `1.471x` (`4T`) and `1.393x` (`8T`) win over `Q2_K` alongside a `2.314x` (`4T`) and `2.168x` (`8T`) win over `Hone-0` ternary. Replacing the `5`-trit vocabulary decoder with a SIMD base-3 table lookup would remove the `1T` vocabulary bottleneck without expanding the `20.95 MiB` footprint.
+Against the like-for-like `32,400`-row `5`-trit ternary sweep, `Hone-0 v2` runs `2.48x–2.76x` faster across `1T`, `4T`, and `8T` while adding `2.94 MiB` of nominal weight allocation (`20.95 MiB` vs `18.01 MiB`). Against matched-`32.4k` all-VNNI `Q2_K`, keeping `Hone-0 v2`'s `32,400 × 896` vocabulary projection in scalar `5`-trit ternary leaves the aggregate sweep slower at `1T` (`0.823x`) and `4T` (`0.586x`), even though every individual `600-cell+8` core projection is `1.23x–1.71x` faster than `Q2_K`. At `8T`, `Hone-0 v2` reaches `2,023.83 us` vs `2,210.62 us` (`1.092x`) with `31.2%` smaller nominal weight allocation (`20.95 MiB` vs `30.46 MiB`). Because `20.95 MiB` lies below this host's `24 MiB` nominal L3 while `30.46 MiB` exceeds it, reduced LLC spillover at high thread counts is a plausible **hypothesis** for why the gap narrows and flips at `8T`, though establishing that mechanism would require hardware LLC/DRAM counters (`perf`) that this synthetic sweep does not collect. Vectorising the `5`-trit vocabulary decoder would directly address the `1T`/`4T` vocabulary bottleneck without expanding the `20.95 MiB` allocation.
 
 ## Verification and Reproduction
 
-`verify_and_bench_sixhundred_cell.py` compiles `sixhundred_cell_c11.c` under both `-fsanitize=address,undefined -fno-sanitize-recover=all` and `-O3 -march=native -Wall -Wextra -Werror`, verifies `0`-ULP bit-exact floating-point output parity between the independent pure-Python oracle, C11 scalar fallback, and C11 AVX-512 VBMI+VNNI (`1T/4T/8T`) across odd-tail (`R=67, C=2496`) and Scale-2 shapes, and kills `18/18` mutation probes covering VBMI high-gain blending, plane lookup tables, `+128` VNNI bias subtraction, tail masking, $\chi_4$ radial gains, `600-cell` golden-ratio and `120-cell` deep-hole coordinates, `4`-row unrolling, base-3 unpacking, and `Q2_K` nibble extraction.
+`verify_and_bench_sixhundred_cell.py` compiles `sixhundred_cell_c11.c` under:
+
+- **ASan+UBSan** (`-fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror`) and **TSan** (`-fsanitize=thread -fno-sanitize-recover=all`), exercising 8-thread concurrent first-call initialization across `shc_get_lut_i8()`, `shc_get_codebook_f32()`, and `shc_init()`, odd-tail (`R = 67, C = 2,496`) GEMV paths, and malformed packed ternary bytes (`243`, `244`, `255`) placed across the 4-row unrolled path, tile tail, and final scalar row tail.
+- **0-ULP parity and 5-seed distortion checks** between the independent pure-Python oracle, C11 scalar fallback, and C11 AVX-512 VBMI+VNNI (`1T/4T/8T`).
+- **23-mutant R5 suite** split cleanly into `15` scalar/ISA-independent mutants (always executed and required to die on every target) and `8` AVX-512 VBMI+VNNI SIMD-only mutants:
+  - On scalar-only builds (`--scalar-only`, or hosts without AVX-512 VBMI+VNNI), all `15/15` scalar/common mutants run and must be killed, while the `8` SIMD-only mutants are reported honestly as unavailable.
+  - With `--require-simd` (dedicated AVX-512 CI / native SIMD verification), AVX-512 VBMI+VNNI must be active and all `23/23` mutants (`15` scalar/common + `8` SIMD-only) must be killed.
 
 ```bash
-# Deterministic offline verification (byte-identical JSON across -I -B, -I -O -B, and -I -B -W error)
+# Deterministic native verification (byte-identical JSON across -I -B, -I -O -B, and -I -B -W error)
 CUDA_VISIBLE_DEVICES="" python3 -I -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py
 
-# Re-run live 1T / 4T / 8T Scale-2 layer and 20.949 MiB L3 residency benchmarks
-CUDA_VISIBLE_DEVICES="" python3 -I -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py --run-bench
+# Explicit scalar-only target verification (15/15 scalar/common mutants killed; 8 SIMD mutants reported unavailable)
+CUDA_VISIBLE_DEVICES="" python3 -I -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py --scalar-only
+
+# Strict AVX-512 VBMI+VNNI SIMD coverage gate (23/23 mutants killed)
+CUDA_VISIBLE_DEVICES="" python3 -I -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py --require-simd
+
+# Re-run live 1T / 4T / 8T synthetic Scale-2 projection sweep (with matched 32.4k ternary baseline)
+CUDA_VISIBLE_DEVICES="" python3 -I -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py --run-bench --require-simd
 ```

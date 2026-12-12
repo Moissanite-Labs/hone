@@ -26,10 +26,11 @@
 #define SHC_HAS_AVX512_VBMI_VNNI 0
 #endif
 
-static int     g_shc_initialized = 0;
-static float   g_dirs_f64_as_f32[128][4];
-static float   g_cb_f32[256][4];
-static int8_t  g_lut_i8[256][4];              /* 1,024 B (1.000 KiB) canonical signed int8 LUT */
+static pthread_once_t g_shc_init_once   = PTHREAD_ONCE_INIT;
+static int            g_shc_init_status = -1;
+static float          g_dirs_f64_as_f32[128][4];
+static float          g_cb_f32[256][4];
+static int8_t         g_lut_i8[256][4];              /* 1,024 B (1.000 KiB) canonical signed int8 LUT */
 _Alignas(64) static uint8_t g_lut_u8_p[4][256]; /* 1,024 B (1.000 KiB = 16 ZMM registers) plane-major biased uint8 LUT */
 
 static const double G_CHI4_GAINS[2] = {1.356056, 2.430043};
@@ -40,10 +41,12 @@ int shc_has_avx512_vbmi_vnni(void) {
 }
 
 const int8_t *shc_get_lut_i8(void) {
+    if (shc_init() != 0) return NULL;
     return &g_lut_i8[0][0];
 }
 
 const float *shc_get_codebook_f32(void) {
+    if (shc_init() != 0) return NULL;
     return &g_cb_f32[0][0];
 }
 
@@ -113,9 +116,7 @@ static uint16_t shc_fp32_to_fp16(float f) {
  * Canonical 128-Direction 600-Cell+8 + 1b Chi(4) Gain Codebook Initialization
  * ============================================================================ */
 
-int shc_init(void) {
-    if (g_shc_initialized) return 0;
-
+static void shc_init_once_impl(void) {
     double dirs[128][4];
     memset(dirs, 0, sizeof(dirs));
     int idx = 0;
@@ -194,7 +195,10 @@ int shc_init(void) {
         for (int k = 0; k < 4; ++k) dirs[idx][k] = -v[k];
         idx += 1;
     }
-    if (idx != 128) return -1;
+    if (idx != 128) {
+        g_shc_init_status = -1;
+        return;
+    }
 
     for (int d = 0; d < 128; ++d) {
         for (int k = 0; k < 4; ++k) {
@@ -210,15 +214,24 @@ int shc_init(void) {
                 double val = gain * dirs[d][k];
                 g_cb_f32[code][k] = (float)val;
                 long qi = lrint(G_Q_SCALE * val);
-                if (qi < -127L || qi > 127L) return -2;
+                if (qi < -127L || qi > 127L) {
+                    g_shc_init_status = -2;
+                    return;
+                }
                 g_lut_i8[code][k]      = (int8_t)qi;
                 g_lut_u8_p[k][code]    = (uint8_t)(qi + 128L);
             }
         }
     }
 
-    g_shc_initialized = 1;
-    return 0;
+    g_shc_init_status = 0;
+}
+
+int shc_init(void) {
+    if (pthread_once(&g_shc_init_once, shc_init_once_impl) != 0) {
+        return -3;
+    }
+    return g_shc_init_status;
 }
 
 /* ============================================================================
@@ -287,7 +300,7 @@ int shc_quantize_act_q8k(const float *x, int cols, shc_block_q8_K *out_q8) {
 }
 
 int shc_encode_600cell(const float *W, int rows, int cols, uint8_t *out_packed, float *out_row_scales) {
-    if (!g_shc_initialized && shc_init() != 0) return -2;
+    if (shc_init() != 0) return -2;
     if (W == NULL || out_packed == NULL || out_row_scales == NULL || rows <= 0 || cols <= 0 || (cols % 4) != 0) {
         return -1;
     }
@@ -344,7 +357,7 @@ int shc_encode_600cell(const float *W, int rows, int cols, uint8_t *out_packed, 
 }
 
 int shc_dequantize_600cell(const uint8_t *packed, const float *row_scales, int rows, int cols, float *out_W) {
-    if (!g_shc_initialized && shc_init() != 0) return -2;
+    if (shc_init() != 0) return -2;
     if (packed == NULL || row_scales == NULL || out_W == NULL || rows <= 0 || cols <= 0 || (cols % 4) != 0) {
         return -1;
     }
@@ -398,8 +411,25 @@ int shc_encode_ternary_5trit(const float *W, int rows, int cols, uint8_t *out_pa
     return 0;
 }
 
+#define SHC_TERNARY_STATES    243
+#define SHC_TERNARY_LUT_SLOTS 256
+#define SHC_TERNARY_TILE_G    24
+
+static int shc_validate_ternary_5trit_packed(const uint8_t *packed, int rows, int cols) {
+    if (packed == NULL || rows <= 0 || cols <= 0) return -1;
+    size_t g_per_row = (size_t)((cols + 4) / 5);
+    size_t total     = (size_t)rows * g_per_row;
+    for (size_t i = 0; i < total; ++i) {
+        if (packed[i] >= SHC_TERNARY_STATES) {
+            return -5;
+        }
+    }
+    return 0;
+}
+
 int shc_dequantize_ternary_5trit(const uint8_t *packed, const float *row_scales, int rows, int cols, float *out_W) {
     if (packed == NULL || row_scales == NULL || out_W == NULL || rows <= 0 || cols <= 0) return -1;
+    if (shc_validate_ternary_5trit_packed(packed, rows, cols) != 0) return -5;
     int G = (cols + 4) / 5;
     for (int r = 0; r < rows; ++r) {
         const uint8_t *p_row = packed + (size_t)r * (size_t)G;
@@ -565,6 +595,7 @@ typedef struct {
     float               x_scale;
 } shc_prepped_act_600;
 
+#if SHC_HAS_AVX512_VBMI_VNNI
 static void prep_act_600cell(const int8_t *x_q, int cols, float x_scale, shc_prepped_act_600 *out) {
     int n_grp    = cols / 4;
     int n_chunks = (n_grp + 63) / 64;
@@ -593,6 +624,7 @@ static void prep_act_600cell(const int8_t *x_q, int cols, float x_scale, shc_pre
     }
     out->x_sum = s;
 }
+#endif
 
 static void rows_600cell_scalar(
     const uint8_t *packed,
@@ -778,11 +810,9 @@ static void rows_600cell_avx512(
 
 #endif /* SHC_HAS_AVX512_VBMI_VNNI */
 
-/* Hone-0 Ternary 5-Trit L1d-Tiled SRAM LUT (exact hone_sram_lut.c layout, 23.3 KiB L1 LUT) */
-#define SHC_TERNARY_STATES 243
-#define SHC_TERNARY_TILE_G 24
+/* Hone-0 Ternary 5-Trit L1d-Tiled SRAM LUT (exact hone_sram_lut.c layout, 256-slot bounds-safe rows) */
 
-static inline void build_ternary5_lut_f32(float lut[SHC_TERNARY_STATES], const float *x, int base, int cols) {
+static inline void build_ternary5_lut_f32(float lut[SHC_TERNARY_LUT_SLOTS], const float *x, int base, int cols) {
     float v0 = (base + 0 < cols) ? x[base + 0] : 0.0f;
     float v1 = (base + 1 < cols) ? x[base + 1] : 0.0f;
     float v2 = (base + 2 < cols) ? x[base + 2] : 0.0f;
@@ -812,6 +842,9 @@ static inline void build_ternary5_lut_f32(float lut[SHC_TERNARY_STATES], const f
             }
         }
     }
+    for (int z = SHC_TERNARY_STATES; z < SHC_TERNARY_LUT_SLOTS; ++z) {
+        lut[z] = 0.0f;
+    }
 }
 
 static void rows_ternary_5trit_lut(
@@ -824,7 +857,7 @@ static void rows_ternary_5trit_lut(
     float         *y
 ) {
     int G = (cols + 4) / 5;
-    float lut_tile[SHC_TERNARY_TILE_G][SHC_TERNARY_STATES];
+    float lut_tile[SHC_TERNARY_TILE_G][SHC_TERNARY_LUT_SLOTS];
 
     for (int r = r_begin; r < r_end; ++r) y[r] = 0.0f;
 
@@ -1184,15 +1217,17 @@ int shc_gemv_600cell_i8(
     int            n_threads,
     int            use_simd
 ) {
-    if (!g_shc_initialized && shc_init() != 0) return -2;
+    if (shc_init() != 0) return -2;
     if (packed == NULL || row_scales == NULL || x_q == NULL || y == NULL) return -1;
     if (rows <= 0 || cols <= 0 || cols > SHC_MAX_COLS || (cols % 4) != 0) return -1;
     if (n_threads < 1 || n_threads > SHC_MAX_THREADS) return -3;
 
+#if SHC_HAS_AVX512_VBMI_VNNI
     _Alignas(64) shc_prepped_act_600 xp;
     if (use_simd) {
         prep_act_600cell(x_q, cols, x_scale, &xp);
     }
+#endif
 
     if (n_threads == 1) {
 #if SHC_HAS_AVX512_VBMI_VNNI
@@ -1216,7 +1251,11 @@ int shc_gemv_600cell_i8(
     job.row_scales = row_scales;
     job.x_q        = x_q;
     job.x_scale    = x_scale;
+#if SHC_HAS_AVX512_VBMI_VNNI
     job.xp600      = &xp;
+#else
+    job.xp600      = NULL;
+#endif
     job.rows       = rows;
     job.cols       = cols;
     job.tile_rows  = tile_r;
@@ -1238,6 +1277,7 @@ int shc_gemv_ternary_5trit_f32(
 ) {
     if (packed == NULL || row_scales == NULL || x == NULL || y == NULL || rows <= 0 || cols <= 0) return -1;
     if (n_threads < 1 || n_threads > SHC_MAX_THREADS) return -3;
+    if (shc_validate_ternary_5trit_packed(packed, rows, cols) != 0) return -5;
     if (n_threads == 1) {
         rows_ternary_5trit_lut(packed, row_scales, x, cols, 0, rows, y);
         return 0;
@@ -1344,10 +1384,14 @@ static void run_single_suite_pass(
         if (ld->fmt == SHC_FMT_600CELL_2BPW) {
             float x_sc = 0.0f;
             shc_quantize_act_i8(x_in, ld->cols, x_i8, &x_sc);
+#if SHC_HAS_AVX512_VBMI_VNNI
             if (use_simd) prep_act_600cell(x_i8, ld->cols, x_sc, &act->xp600);
+            job->xp600   = &act->xp600;
+#else
+            job->xp600   = NULL;
+#endif
             job->x_q     = x_i8;
             job->x_scale = x_sc;
-            job->xp600   = &act->xp600;
         } else if (ld->fmt == SHC_FMT_TERNARY_5TRIT) {
             job->x_f32 = x_in;
         } else if (ld->fmt == SHC_FMT_Q2_K) {
@@ -1372,14 +1416,27 @@ double shc_bench_layer_suite_us(
     int                   warmup,
     int                   trials
 ) {
-    if (!g_shc_initialized && shc_init() != 0) return -2.0;
+    if (shc_init() != 0) return -2.0;
     if (layers == NULL || x_in == NULL || y_scratch == NULL || n_layers <= 0 || trials <= 0 || warmup < 0) {
         return -1.0;
     }
     if (n_threads < 1 || n_threads > SHC_MAX_THREADS) return -3.0;
     int max_rows = 64;
     for (int i = 0; i < n_layers; ++i) {
-        if (layers[i].cols <= 0 || layers[i].cols > SHC_MAX_COLS) return -4.0;
+        if (layers[i].rows <= 0 || layers[i].cols <= 0 || layers[i].cols > SHC_MAX_COLS) return -4.0;
+        if (layers[i].packed == NULL) return -4.0;
+        if (layers[i].fmt == SHC_FMT_600CELL_2BPW) {
+            if (layers[i].row_scales == NULL || (layers[i].cols % 4) != 0) return -4.0;
+        } else if (layers[i].fmt == SHC_FMT_TERNARY_5TRIT) {
+            if (layers[i].row_scales == NULL) return -4.0;
+            if (shc_validate_ternary_5trit_packed(layers[i].packed, layers[i].rows, layers[i].cols) != 0) {
+                return -6.0;
+            }
+        } else if (layers[i].fmt == SHC_FMT_Q2_K) {
+            /* Q2_K packs scales inside super-blocks */
+        } else {
+            return -4.0;
+        }
         if (layers[i].rows > max_rows) max_rows = layers[i].rows;
     }
 

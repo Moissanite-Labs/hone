@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 jobs:
-  verify-sixhundred-cell-c11:
-    name: C11 ASan+UBSan, 5-Seed 0-ULP Oracle, 18-Mutant Suite & 3-Mode Determinism
+  verify-scalar-only:
+    name: C11 Scalar-Only Target (ASan+UBSan, TSan, 0-ULP Oracle, 15 Scalar Mutants & 3-Mode Determinism)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -41,15 +41,70 @@ jobs:
           print("Zero bare asserts verified.")
           '
 
-      - name: Run 3-mode isolated verification and byte-identical stdout check
+      - name: Run 3-mode scalar-only isolated verification and byte-identical stdout check
         env:
           CUDA_VISIBLE_DEVICES: ""
+          PYTHONDONTWRITEBYTECODE: "1"
         run: |
           set -euo pipefail
-          python3 -I -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py > /tmp/shc_m1.json
-          python3 -I -O -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py > /tmp/shc_m2.json
-          python3 -I -B -W error kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py > /tmp/shc_m3.json
-          cmp -s /tmp/shc_m1.json /tmp/shc_m2.json
-          cmp -s /tmp/shc_m1.json /tmp/shc_m3.json
-          echo "Byte-identical 3-mode verification passed:"
-          sha256sum /tmp/shc_m1.json
+          python3 -I -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py --scalar-only > /tmp/shc_s1.json
+          python3 -I -O -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py --scalar-only > /tmp/shc_s2.json
+          python3 -I -B -W error kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py --scalar-only > /tmp/shc_s3.json
+          cmp -s /tmp/shc_s1.json /tmp/shc_s2.json
+          cmp -s /tmp/shc_s1.json /tmp/shc_s3.json
+          python3 -I -B -c '
+          import json, pathlib, sys
+          d = json.loads(pathlib.Path("/tmp/shc_s1.json").read_text(encoding="utf-8"))
+          v = d["verification"]
+          if v["simd_avx512_vbmi_vnni_available"] is not False:
+              sys.exit("Expected simd_avx512_vbmi_vnni_available=false on scalar-only job")
+          if v["r5_scalar_mutants_killed"] != 15 or v["r5_simd_mutants_killed"] != 0 or v["r5_mutants_unavailable"] != 8:
+              sys.exit(f"Unexpected scalar-only mutant counts: {v}")
+          print("Scalar-only mutant split verified (15/15 scalar killed, 8 SIMD unavailable).")
+          '
+          echo "Byte-identical 3-mode scalar-only verification passed:"
+          sha256sum /tmp/shc_s1.json
+
+  verify-avx512-simd:
+    name: C11 AVX-512 VBMI+VNNI Coverage (ASan+UBSan, TSan, 0-ULP Oracle, 23-Mutant Suite & 3-Mode Determinism)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python and NumPy
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install NumPy
+        run: python3 -m pip install --upgrade pip numpy
+
+      - name: Inspect runner CPU SIMD flags
+        run: |
+          set -euo pipefail
+          grep -m1 -E "model name|flags" /proc/cpuinfo || true
+
+      - name: Run 3-mode --require-simd verification and byte-identical stdout check
+        env:
+          CUDA_VISIBLE_DEVICES: ""
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py --require-simd > /tmp/shc_v1.json
+          python3 -I -O -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py --require-simd > /tmp/shc_v2.json
+          python3 -I -B -W error kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py --require-simd > /tmp/shc_v3.json
+          cmp -s /tmp/shc_v1.json /tmp/shc_v2.json
+          cmp -s /tmp/shc_v1.json /tmp/shc_v3.json
+          python3 -I -B -c '
+          import json, pathlib, sys
+          d = json.loads(pathlib.Path("/tmp/shc_v1.json").read_text(encoding="utf-8"))
+          v = d["verification"]
+          if v["simd_avx512_vbmi_vnni_available"] is not True:
+              sys.exit("Expected simd_avx512_vbmi_vnni_available=true on SIMD job")
+          if v["r5_mutants_killed"] != 23 or v["r5_mutants_unavailable"] != 0:
+              sys.exit(f"Unexpected SIMD mutant counts: {v}")
+          print("Full AVX-512 SIMD + scalar mutant suite verified (23/23 killed, 0 unavailable).")
+          '
+          echo "Byte-identical 3-mode AVX-512 SIMD verification passed:"
+          sha256sum /tmp/shc_v1.json

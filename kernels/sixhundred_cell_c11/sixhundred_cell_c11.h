@@ -54,8 +54,8 @@ typedef struct {
 
 int           shc_init(void);
 int           shc_has_avx512_vbmi_vnni(void);
-const int8_t *shc_get_lut_i8(void);       /* [256 * 4] = 1,024 B signed int8 codebook */
-const float  *shc_get_codebook_f32(void); /* [256 * 4] unquantized float32 reference codebook */
+const int8_t *shc_get_lut_i8(void);       /* [256 * 4] = 1,024 B signed int8 codebook (thread-safe lazy init; NULL on error) */
+const float  *shc_get_codebook_f32(void); /* [256 * 4] unquantized float32 reference codebook (thread-safe lazy init; NULL on error) */
 
 /* Quantize float32 activation vector x[0..cols-1] to symmetric int8 + float32 scale (0-ULP portable) */
 int shc_quantize_act_i8(const float *x, int cols, int8_t *out_q, float *out_scale);
@@ -66,7 +66,7 @@ int shc_encode_600cell(const float *W, int rows, int cols, uint8_t *out_packed, 
 int shc_dequantize_600cell(const uint8_t *packed, const float *row_scales, int rows, int cols, float *out_W);
 
 int shc_encode_ternary_5trit(const float *W, int rows, int cols, uint8_t *out_packed, float *out_row_scales);
-int shc_dequantize_ternary_5trit(const uint8_t *packed, const float *row_scales, int rows, int cols, float *out_W);
+int shc_dequantize_ternary_5trit(const uint8_t *packed, const float *row_scales, int rows, int cols, float *out_W); /* rejects packed codes >= 243 */
 
 int shc_encode_q2k(const float *W, int rows, int cols, shc_block_q2_K *out_blocks);
 int shc_dequantize_q2k(const shc_block_q2_K *blocks, int rows, int cols, float *out_W);
@@ -105,9 +105,9 @@ int shc_gemv_q2k_q8k(
 );
 
 /*
- * Multi-layer persistent-thread-pool benchmark helper across a full model layer inventory
- * (e.g. full 20.949 MiB < 24 MiB L3 Scale-2 Hone-0 v2 footprint vs 23.821 MiB Hone-0 vs Q2_K).
- * Returns median microseconds across `trials` passes (after `warmup` passes).
+ * Multi-layer persistent-thread-pool synthetic projection sweep helper across a layer inventory.
+ * Validates layer descriptors (including packed ternary bytes < 243) before timing and returns
+ * median microseconds across `trials` passes (after `warmup` passes), or < 0.0 on error.
  */
 double shc_bench_layer_suite_us(
     const shc_layer_desc *layers,
