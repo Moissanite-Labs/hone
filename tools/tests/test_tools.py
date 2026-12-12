@@ -67,11 +67,20 @@ class GateRegistryTests(unittest.TestCase):
 
     def test_all_fourteen_gates_present_and_well_formed(self):
         self.assertEqual(list(GATES["gates"]), [f"H{i}" for i in range(1, 15)])
+        scales = set(GATES["min_seeds"])
         for hid, gate in GATES["gates"].items():
             self.assertTrue(gate["kill"] and gate["promotion"], hid)
             for cond in gate["kill"] + gate["promotion"]:
                 self.assertIn(cond["op"], ("<", "<=", ">", ">=", "=="), hid)
-                self.assertIsInstance(cond["value"], (bool, int, float), hid)
+                has_val = "value" in cond
+                has_scale = "value_by_scale" in cond
+                self.assertNotEqual(has_val, has_scale, hid)
+                if has_val:
+                    self.assertIsInstance(cond["value"], (bool, int, float), hid)
+                else:
+                    self.assertEqual(set(cond["value_by_scale"]), scales, hid)
+                    for v in cond["value_by_scale"].values():
+                        self.assertIsInstance(v, (bool, int, float), hid)
                 self.assertTrue(cond["metric"] and cond["desc"], hid)
 
     def test_quoted_text_is_byte_identical_to_the_sealed_row(self):
@@ -90,16 +99,19 @@ class GateRegistryTests(unittest.TestCase):
     def test_no_value_satisfies_both_a_kill_condition_and_promotion_on_the_same_metric(self):
         # A number that triggers a kill condition must not also pass the promotion
         # threshold registered for the same metric.
-        for hid, gate in GATES["gates"].items():
-            promo = {c["metric"]: c for c in gate["promotion"]}
-            for k in gate["kill"]:
-                p = promo.get(k["metric"])
-                if p is None or isinstance(k["value"], bool):
-                    continue
-                for probe in (k["value"] - 1e-9, k["value"] + 1e-9, p["value"]):
-                    kill_true = gate_check._holds(k, {k["metric"]: probe})
-                    promo_true = gate_check._holds(p, {p["metric"]: probe})
-                    self.assertFalse(kill_true and promo_true, f"{hid} {k['metric']} at {probe}")
+        for scale in GATES["min_seeds"]:
+            for hid, gate in GATES["gates"].items():
+                promo = {c["metric"]: c for c in gate["promotion"]}
+                for k in gate["kill"]:
+                    p = promo.get(k["metric"])
+                    kv = gate_check._target(k, scale)
+                    if p is None or isinstance(kv, bool):
+                        continue
+                    pv = gate_check._target(p, scale)
+                    for probe in (kv - 1e-9, kv + 1e-9, pv):
+                        kill_true = gate_check._holds(k, {k["metric"]: probe}, scale=scale)
+                        promo_true = gate_check._holds(p, {p["metric"]: probe}, scale=scale)
+                        self.assertFalse(kill_true and promo_true, f"{hid} {scale} {k['metric']} at {probe}")
 
 
 def _run(hyp, seeds=5, scale="scale1"):
@@ -143,6 +155,37 @@ class GateEvaluationTests(unittest.TestCase):
     def test_boolean_conditions(self):
         m = {"retained_base_accuracy_pct": 99.0, "beats_a0_null_on_pareto": True, "beats_random_orthogonal_null_on_pareto": False}
         self.assertEqual(_run({"H7": {"metrics": m}})["results"]["H7"]["verdict"], "KILL_GATE_MET")
+
+    def test_h11_traffic_threshold_depends_on_scale(self):
+        h11_8x = {
+            "val_ppl_loss_pct_vs_dense_core": 1.0,
+            "beats_iso_param_lowrank_or_pruned_null": True,
+            "rel_ppl_gain_pct_vs_lowrank_null": 6.0,
+            "weight_traffic_reduction_x": 8.0,
+        }
+        r_s1 = _run({"H11": {"metrics": h11_8x}}, seeds=5, scale="scale1")["results"]["H11"]
+        self.assertEqual((r_s1["verdict"], r_s1["kill_gate"], r_s1["promotion"]), ("PROMOTED", "CLEAR", "MET"))
+
+        r_s2 = _run({"H11": {"metrics": h11_8x}}, seeds=3, scale="scale2")["results"]["H11"]
+        self.assertEqual(
+            (r_s2["verdict"], r_s2["kill_gate"], r_s2["promotion"]),
+            ("NOT_KILLED_PROMOTION_NOT_MET", "CLEAR", "NOT_MET"),
+        )
+        self.assertTrue(any("16.0" in msg for msg in r_s2["promotion_conditions_failed"]), r_s2)
+
+        h11_16x = dict(h11_8x, weight_traffic_reduction_x=16.0)
+        r_s2_pass = _run({"H11": {"metrics": h11_16x}}, seeds=3, scale="scale2")["results"]["H11"]
+        self.assertEqual((r_s2_pass["verdict"], r_s2_pass["promotion"]), ("PROMOTED", "MET"))
+
+    def test_nonfinite_and_unknown_scale_are_rejected(self):
+        with self.assertRaises(ValueError):
+            _run({"H7": {"metrics": {"retained_base_accuracy_pct": float("nan"), "beats_a0_null_on_pareto": True, "beats_random_orthogonal_null_on_pareto": True}}})
+        with self.assertRaises(ValueError):
+            _run({"H7": {"metrics": {"retained_base_accuracy_pct": float("inf")}}})
+        with self.assertRaises(ValueError):
+            _run({"H7": {"metrics": {"retained_base_accuracy_pct": "99"}}})
+        with self.assertRaises(ValueError):
+            _run({}, seeds=3, scale="scale99")
 
     def test_unknown_names_and_wrong_types_are_errors(self):
         with self.assertRaises(ValueError):

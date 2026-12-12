@@ -22,7 +22,7 @@ Choices made in the transcription that a reader may want to check:
 - A kill gate written "A or B" becomes two conditions, either of which meets the gate. A gate written "fails to beat X by ≥ t" becomes `delta < t`.
 - A promotion criterion written "A and B" becomes conditions that must all hold. `p_holm < 0.05` is a condition wherever the sealed text names $p_{\mathrm{Holm}}$.
 - Conditions the text ties to a setting carry it in the metric name, for example `ppl_gap_pct_vs_full_bptt_at_K_ge_8` and `ppl_degradation_pct_vs_fp16_at_2p1_2p6_bpw`. A number measured in a different setting is not that metric and should be left out.
-- `H11` uses the Scale-1 traffic threshold (4×). The registered Scale-2 threshold is 16×.
+- `H11` selects its traffic threshold by scale (`4×` at `scale1`, `16×` at `scale2`) via `value_by_scale`.
 - `H1–H14` only. The `H15–H23` gates of Addendum A are not transcribed yet.
 
 ## Measurements file
@@ -57,7 +57,7 @@ Choices made in the transcription that a reader may want to check:
 | | `UNTESTED` | None is true and at least one could not be evaluated. A gate is not cleared by leaving its conditions unmeasured. |
 | | `CLEAR` | Every kill condition was evaluated and none is true. |
 | Promotion | `NOT_MET`, `UNTESTED`, `MET` | Same logic, with every condition required. |
-| Verdict | `KILL_GATE_MET`, `NOT_TESTED_AS_REGISTERED`, `NOT_KILLED_PROMOTION_NOT_MET`, `NOT_KILLED_PROMOTION_UNTESTED`, `PROMOTED` | One per hypothesis. |
+| Verdict | `KILL_GATE_MET`, `NOT_TESTED_AS_REGISTERED`, `NOT_KILLED_PROMOTION_NOT_MET`, `NOT_KILLED_PROMOTION_UNTESTED`, `PROVISIONAL_PROMOTION_MET`, `PROMOTED` | One per hypothesis (`PROVISIONAL_PROMOTION_MET` when all gates clear on fewer seeds than registered). |
 
 A run with fewer seeds than registered (5 at Scale-1, 3 at Scale-2) is marked **provisional**. It can show that a gate would be met on its numbers. It does not kill or promote anything, and it is never given `PROMOTED`.
 

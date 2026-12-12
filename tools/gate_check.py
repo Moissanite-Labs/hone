@@ -18,7 +18,8 @@ Rules
               would be met; it cannot kill or promote.
 
 Verdict (one per hypothesis)
-  KILL_GATE_MET, PROMOTED, NOT_KILLED_PROMOTION_NOT_MET, NOT_KILLED_PROMOTION_UNTESTED,
+  KILL_GATE_MET, PROMOTED, PROVISIONAL_PROMOTION_MET,
+  NOT_KILLED_PROMOTION_NOT_MET, NOT_KILLED_PROMOTION_UNTESTED,
   NOT_TESTED_AS_REGISTERED (the kill gate could not be evaluated).
   PROMOTED is never given to a provisional run.
 
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
@@ -47,22 +49,40 @@ _OPS = {
 }
 
 
-def _holds(cond: Dict[str, Any], metrics: Dict[str, Any]):
+def _target(cond: Dict[str, Any], scale: str = "scale1") -> Any:
+    if "value_by_scale" in cond:
+        by_scale = cond["value_by_scale"]
+        if scale not in by_scale:
+            raise ValueError(f"{cond['metric']}: no threshold registered for scale {scale!r}")
+        return by_scale[scale]
+    return cond["value"]
+
+
+def _holds(cond: Dict[str, Any], metrics: Dict[str, Any], scale: str = "scale1"):
     """True/False if the condition can be evaluated, None if its metric is absent."""
     if cond["metric"] not in metrics or metrics[cond["metric"]] is None:
         return None
-    got, want = metrics[cond["metric"]], cond["value"]
-    if isinstance(want, bool) != isinstance(got, bool):
-        raise ValueError(f"{cond['metric']}: expected {'a boolean' if isinstance(want, bool) else 'a number'}, got {got!r}")
+    got, want = metrics[cond["metric"]], _target(cond, scale)
+    if isinstance(want, bool):
+        if not isinstance(got, bool):
+            raise ValueError(f"{cond['metric']}: expected a boolean, got {got!r}")
+    else:
+        if isinstance(got, bool) or not isinstance(got, (int, float)):
+            raise ValueError(f"{cond['metric']}: expected a number, got {got!r}")
+        if not math.isfinite(got):
+            raise ValueError(f"{cond['metric']}: expected a finite number, got {got!r}")
     return bool(_OPS[cond["op"]](got, want))
 
 
-def _show(cond: Dict[str, Any], metrics: Dict[str, Any]) -> str:
-    return f"{cond['metric']} = {metrics.get(cond['metric'])!r} (registered: {cond['op']} {cond['value']!r})"
+def _show(cond: Dict[str, Any], metrics: Dict[str, Any], scale: str = "scale1") -> str:
+    want = _target(cond, scale)
+    return f"{cond['metric']} = {metrics.get(cond['metric'])!r} (registered: {cond['op']} {want!r})"
 
 
 def evaluate(gates: Dict[str, Any], measurements: Dict[str, Any]) -> Dict[str, Any]:
     scale = measurements.get("scale", "scale1")
+    if scale not in gates["min_seeds"]:
+        raise ValueError(f"unknown scale {scale!r}; expected one of {sorted(gates['min_seeds'])}")
     seeds = int(measurements.get("seeds", 0))
     min_seeds = int(gates["min_seeds"][scale])
     provisional = seeds < min_seeds
@@ -79,11 +99,11 @@ def evaluate(gates: Dict[str, Any], measurements: Dict[str, Any]) -> Dict[str, A
         if unknown:
             raise ValueError(f"{hid}: metrics not in the registry: {unknown}")
 
-        kill = [(c, _holds(c, metrics)) for c in gate["kill"]]
-        promo = [(c, _holds(c, metrics)) for c in gate["promotion"]]
-        kill_hits = [_show(c, metrics) for c, r in kill if r is True]
+        kill = [(c, _holds(c, metrics, scale=scale)) for c in gate["kill"]]
+        promo = [(c, _holds(c, metrics, scale=scale)) for c in gate["promotion"]]
+        kill_hits = [_show(c, metrics, scale=scale) for c, r in kill if r is True]
         kill_missing = [c["metric"] for c, r in kill if r is None]
-        promo_fail = [_show(c, metrics) for c, r in promo if r is False]
+        promo_fail = [_show(c, metrics, scale=scale) for c, r in promo if r is False]
         promo_missing = [c["metric"] for c, r in promo if r is None]
 
         kill_status = "MET" if kill_hits else ("UNTESTED" if kill_missing else "CLEAR")
@@ -92,8 +112,8 @@ def evaluate(gates: Dict[str, Any], measurements: Dict[str, Any]) -> Dict[str, A
             verdict = "KILL_GATE_MET"
         elif kill_status == "UNTESTED":
             verdict = "NOT_TESTED_AS_REGISTERED"
-        elif promo_status == "MET" and not provisional:
-            verdict = "PROMOTED"
+        elif promo_status == "MET":
+            verdict = "PROVISIONAL_PROMOTION_MET" if provisional else "PROMOTED"
         elif promo_status == "UNTESTED":
             verdict = "NOT_KILLED_PROMOTION_UNTESTED"
         else:
@@ -156,7 +176,8 @@ def main() -> int:
             print(f"{hid}  {gate['mechanism']}")
             for kind in ("kill", "promotion"):
                 for c in gate[kind]:
-                    print(f"    {kind:9s} {c['metric']} {c['op']} {c['value']!r}  ({c['desc']})")
+                    val = c["value_by_scale"] if "value_by_scale" in c else c["value"]
+                    print(f"    {kind:9s} {c['metric']} {c['op']} {val!r}  ({c['desc']})")
         return 0
     if args.measurements is None:
         ap.error("a measurements file is required unless --list-metrics is given")
