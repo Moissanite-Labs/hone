@@ -7,12 +7,14 @@ from torch import nn
 from torch.nn import functional as F
 
 
+# Keep both STE forwards out of place. Under torch.compile in PyTorch 2.11,
+# returning a mutated temporary can silently zero the straight-through gradient.
 class _Round(torch.autograd.Function):
     @staticmethod
     def forward(ctx, x, limit):
         ctx.save_for_backward(x)
         ctx.limit = limit
-        return (x + 0.5).floor_().clamp_(-limit, limit)
+        return (x + 0.5).floor().clamp(-limit, limit)
 
     @staticmethod
     def backward(ctx, grad):
@@ -28,7 +30,7 @@ class _FourLevels(torch.autograd.Function):
     @staticmethod
     def forward(ctx, x, gain):
         # Direct projection from the master onto gain * {-3, -1, 1, 3}.
-        return (x * (64 / gain)).floor_().clamp_(-2, 1).mul_(2).add_(1).mul_(gain)
+        return (x * (64 / gain)).floor().clamp(-2, 1).mul(2).add(1).mul(gain)
 
     @staticmethod
     def backward(ctx, grad):

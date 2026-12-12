@@ -13,7 +13,10 @@ def addresses(ids, bank):
     write = key.unsqueeze(-1) == torch.arange(slots, device=ids.device)
     latest = torch.where(write, t, -1).cummax(dim=1).values
     recent = t - torch.arange(7, device=ids.device)
-    return torch.cat((recent.expand(len(ids), -1, -1).clamp_min(-1), latest), dim=-1)
+    # A clamp here becomes a symbolic Max over the slot index when Inductor
+    # fuses the cat. Select the empty sentinel before broadcasting over the batch.
+    recent = torch.where(recent < 0, -1, recent)
+    return torch.cat((recent.expand(ids.shape[0], -1, -1), latest), dim=-1)
 
 
 def _table(e, gates, bank, byte):

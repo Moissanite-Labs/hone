@@ -31,7 +31,7 @@ def test_compiled_snapshot_and_branches():
     torch.manual_seed(61)
     model = HoneX(48, 128)
     stream = Stream(model)
-    step = torch.compile(stream, backend="eager", fullgraph=True)
+    step = torch.compile(stream, backend="inductor", fullgraph=True)
     ids = torch.tensor([[97, 255], [97, 0]])
     expected = model(ids)
     for p in model.parameters():
