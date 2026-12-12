@@ -177,7 +177,11 @@ class BaselineTransformer(nn.Module):
             x = blk(x, cos, sin)
         logits = self.lm_head(self.out_norm(x))
         steps = torch.full((B, T), float(self.cfg.n_baseline_layers), device=x.device, dtype=torch.float32)
-        return logits, {"expected_steps": steps, "mean_steps": steps.mean()}
+        return logits, {
+            "expected_steps": steps,
+            "mean_steps": steps.mean(),
+            "executed_steps": torch.tensor(float(self.cfg.n_baseline_layers), device=x.device, dtype=torch.float32),
+        }
 
 
 def compute_model_profile(

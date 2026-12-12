@@ -23,3 +23,6 @@ dev = [
 
 [tool.setuptools.packages.find]
 include = ["hone*", "benchmarks*"]
+
+[tool.setuptools.package-data]
+hone = ["csrc/*.c", "csrc/*.h"]

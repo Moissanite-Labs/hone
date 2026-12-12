@@ -132,7 +132,8 @@ def eval_lm_stream(
     was_training = model.training
     model.eval()
     total_ce = 0.0
-    total_steps = 0.0
+    total_expected_steps = 0.0
+    total_executed_steps = 0.0
     total_active = 0.0
     total_prox_before = 0.0
     total_prox_after = 0.0
@@ -146,7 +147,15 @@ def eval_lm_stream(
             logits, aux = model(x, early_exit_eval=early_exit_eval)
             _, metrics = compute_hone_loss(logits, y, aux, cfg)
         total_ce += float(metrics["raw_ce"].item())
-        total_steps += float(metrics["mean_steps"].item())
+        exp_k = float(metrics["mean_steps"].item())
+        total_expected_steps += exp_k
+        if "executed_steps" in aux:
+            exec_k = float(aux["executed_steps"].item())
+        elif isinstance(model, HoneModel):
+            exec_k = float(cfg.k_max if cfg.adaptive_depth else cfg.k_fixed)
+        else:
+            exec_k = exp_k
+        total_executed_steps += exec_k
         if "delta_active_mean" in aux:
             total_active += float(aux["delta_active_mean"].item())
         if "prox_violation_after" in aux:
@@ -162,10 +171,14 @@ def eval_lm_stream(
 
     model.train(was_training)
     mean_ce = total_ce / float(max(1, n_b))
+    mean_exp_steps = round(total_expected_steps / float(max(1, n_b)), 4)
+    mean_exec_steps = round(total_executed_steps / float(max(1, n_b)), 4)
     out: Dict[str, Any] = {
         "val_ce": round(mean_ce, 5),
         "val_ppl": round(math.exp(min(mean_ce, 20.0)), 4),
-        "val_mean_steps": round(total_steps / float(max(1, n_b)), 4),
+        "val_expected_steps": mean_exp_steps,
+        "val_executed_steps": mean_exec_steps,
+        "val_mean_steps": mean_exp_steps,
     }
     if total_active > 0.0:
         out["delta_active_mean"] = round(total_active / float(max(1, n_b)), 4)
@@ -255,8 +268,12 @@ def train_lm_arm(
     ev_wt_ee = eval_lm_stream(model, val_wt_batches, cfg, use_amp=use_amp, early_exit_eval=True) if kind == "hone" else ev_wt
     ev_fw_ee = eval_lm_stream(model, val_fw_batches, cfg, use_amp=use_amp, early_exit_eval=True) if kind == "hone" else ev_fw
 
-    realized_k = float(0.5 * (ev_wt["val_mean_steps"] + ev_fw["val_mean_steps"]))
-    real_prof = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=realized_k)
+    expected_k = float(0.5 * (ev_wt["val_expected_steps"] + ev_fw["val_expected_steps"]))
+    executed_k = float(0.5 * (ev_wt["val_executed_steps"] + ev_fw["val_executed_steps"]))
+    ee_executed_k = float(0.5 * (ev_wt_ee["val_executed_steps"] + ev_fw_ee["val_executed_steps"]))
+    exec_prof = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=executed_k)
+    exp_prof = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=expected_k)
+    ee_exec_prof = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=ee_executed_k)
     total_tokens = steps_done * toks_per_step
 
     summary: Dict[str, Any] = {
@@ -265,7 +282,11 @@ def train_lm_arm(
         "total_params": prof["total_params"],
         "non_emb_params": prof["non_emb_params"],
         "target_non_emb_flops_per_tok": prof["non_emb_flops_per_tok"],
-        "realized_non_emb_flops_per_tok": real_prof["non_emb_flops_per_tok"],
+        "executed_non_emb_flops_per_tok": exec_prof["non_emb_flops_per_tok"],
+        "expected_depth_non_emb_flops_per_tok": exp_prof["non_emb_flops_per_tok"],
+        "early_exit_executed_non_emb_flops_per_tok": ee_exec_prof["non_emb_flops_per_tok"],
+        "val_expected_steps": round(expected_k, 4),
+        "val_executed_steps": round(executed_k, 4),
         "steps_completed": steps_done,
         "train_tokens": total_tokens,
         "train_time_s": round(elapsed, 2),
@@ -279,7 +300,8 @@ def train_lm_arm(
     }
     print(
         f"[SCALE2-LM-DONE] {arm_name:34s} WT103_PPL={ev_wt['val_ppl']:7.3f} "
-        f"FWEDU_PPL={ev_fw['val_ppl']:7.3f} K={realized_k:.2f} VRAM={peak_vram:7.1f}MiB time={elapsed:6.1f}s",
+        f"FWEDU_PPL={ev_fw['val_ppl']:7.3f} K_exec={executed_k:.2f} K_exp={expected_k:.2f} "
+        f"VRAM={peak_vram:7.1f}MiB time={elapsed:6.1f}s",
         flush=True,
     )
     return model, summary
@@ -495,6 +517,8 @@ def eval_long_range_algo(
     total_by_task: Dict[int, int] = {}
     steps_by_task: Dict[int, List[float]] = {}
     total_ce = 0.0
+    total_executed_steps = 0.0
+    total_expected_steps = 0.0
 
     for _ in range(n_batches):
         batch = gen.sample_skillb_batch(batch_size, rng, device) if skill_b else gen.sample_anchor_batch(batch_size, rng, device)
@@ -502,6 +526,15 @@ def eval_long_range_algo(
             logits, aux = model(batch.input_ids, early_exit_eval=False)
             _, metrics = compute_hone_loss(logits, batch.targets, aux, cfg)
         total_ce += float(metrics["raw_ce"].item())
+        exp_k_batch = float(metrics["mean_steps"].item())
+        total_expected_steps += exp_k_batch
+        if "executed_steps" in aux:
+            exec_k_batch = float(aux["executed_steps"].item())
+        elif isinstance(model, HoneModel):
+            exec_k_batch = float(cfg.k_max if cfg.adaptive_depth else cfg.k_fixed)
+        else:
+            exec_k_batch = exp_k_batch
+        total_executed_steps += exec_k_batch
 
         row_idx = torch.arange(batch.input_ids.shape[0], device=device)
         ans_logits = logits[row_idx, batch.answer_pos, :]
@@ -526,14 +559,18 @@ def eval_long_range_algo(
         n = total_by_task[tid]
         tot_c += c
         tot_n += n
+        task_exp = round(float(np.mean(steps_by_task[tid])), 4)
         per_task[_ALGO_TASK_NAMES.get(tid, f"task_{tid}")] = {
             "acc": round(float(c) / float(max(1, n)), 4),
-            "mean_steps": round(float(np.mean(steps_by_task[tid])), 4),
+            "expected_steps": task_exp,
+            "mean_steps": task_exp,
             "n": n,
         }
     return {
         "overall_acc": round(float(tot_c) / float(max(1, tot_n)), 4),
         "val_ce": round(total_ce / float(max(1, n_batches)), 5),
+        "val_expected_steps": round(total_expected_steps / float(max(1, n_batches)), 4),
+        "val_executed_steps": round(total_executed_steps / float(max(1, n_batches)), 4),
         "per_task": per_task,
     }
 
@@ -599,27 +636,35 @@ def train_algo_arm(
     peak_vram = (torch.cuda.max_memory_allocated(device) / (1024.0 * 1024.0)) if device.type == "cuda" else 0.0
     ev = eval_long_range_algo(model, gen, cfg, n_batches=eval_batches, batch_size=batch_size, device=device, use_amp=use_amp)
 
-    all_steps = [v["mean_steps"] for v in ev["per_task"].values()]
-    realized_k = float(np.mean(all_steps)) if all_steps else float(cfg.k_fixed)
-    real_prof = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=realized_k)
+    all_steps = [v["expected_steps"] for v in ev["per_task"].values()]
+    expected_k = float(np.mean(all_steps)) if all_steps else float(ev["val_expected_steps"])
+    executed_k = float(ev["val_executed_steps"])
+    exec_prof = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=executed_k)
+    exp_prof = compute_model_profile(model, seq_len=cfg.max_seq_len, mean_k=expected_k)
 
-    k_easy = ev["per_task"].get("B1_mod_easy_1hop", {}).get("mean_steps", realized_k)
-    k_hard = ev["per_task"].get("B1_mod_hard_4_5hop", {}).get("mean_steps", realized_k)
+    k_easy = ev["per_task"].get("B1_mod_easy_1hop", {}).get("expected_steps", expected_k)
+    k_hard = ev["per_task"].get("B1_mod_hard_4_5hop", {}).get("expected_steps", expected_k)
     fact_acc = ev["per_task"].get("B3_fact_kb_512", {}).get("acc", 0.0)
-    facts_per_gflop = (fact_acc * 512.0) / max(real_prof["non_emb_flops_per_tok"] / 1e9, 1e-6)
+    facts_per_executed_gflop = (fact_acc * 512.0) / max(exec_prof["non_emb_flops_per_tok"] / 1e9, 1e-6)
+    facts_per_expected_depth_gflop = (fact_acc * 512.0) / max(exp_prof["non_emb_flops_per_tok"] / 1e9, 1e-6)
 
     summary: Dict[str, Any] = {
         "arm": arm_name,
         "kind": kind,
         "total_params": prof["total_params"],
-        "realized_non_emb_flops_per_tok": real_prof["non_emb_flops_per_tok"],
+        "target_non_emb_flops_per_tok": prof["non_emb_flops_per_tok"],
+        "executed_non_emb_flops_per_tok": exec_prof["non_emb_flops_per_tok"],
+        "expected_depth_non_emb_flops_per_tok": exp_prof["non_emb_flops_per_tok"],
+        "val_expected_steps": round(expected_k, 4),
+        "val_executed_steps": round(executed_k, 4),
         "steps_completed": steps_done,
         "train_time_s": round(elapsed, 2),
         "peak_cuda_mib": round(peak_vram, 1),
         "overall_acc": ev["overall_acc"],
         "val_ce": ev["val_ce"],
         "per_task": ev["per_task"],
-        "facts_per_gflop": round(facts_per_gflop, 1),
+        "facts_per_executed_gflop": round(facts_per_executed_gflop, 1),
+        "facts_per_expected_depth_gflop": round(facts_per_expected_depth_gflop, 1),
         "adaptive_step_delta_hard_minus_easy": round(k_hard - k_easy, 4),
     }
     print(

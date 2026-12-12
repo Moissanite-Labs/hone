@@ -58,216 +58,280 @@
       {
         "arm": "Baseline-Transformer",
         "total_params": 19798528,
-        "realized_non_emb_flops_m_per_tok": 38.5,
         "val_ppl": 32.42,
         "val_mean_steps": 6.0,
         "peak_cuda_mib": 4096,
         "train_time_s": 27.3,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 38.5,
+        "expected_depth_non_emb_flops_m_per_tok": 38.5,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 6.0
       },
       {
         "arm": "Hone-Full-BF16",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 39.2,
         "val_ppl": 37.868,
         "val_mean_steps": 3.11,
         "peak_cuda_mib": 9043,
         "train_time_s": 113.7,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 39.2,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.11
       },
       {
         "arm": "Hone-Full-Ternary",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 38.9,
         "val_ppl": 41.644,
         "val_mean_steps": 3.08,
         "peak_cuda_mib": 9043,
         "train_time_s": 155.6,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 38.9,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.08
       },
       {
         "arm": "Null-H1-DenseFFN",
         "total_params": 19746746,
-        "realized_non_emb_flops_m_per_tok": 112.2,
         "val_ppl": 32.61,
         "val_mean_steps": 3.09,
         "peak_cuda_mib": 13527,
         "train_time_s": 109.1,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 217.9,
+        "expected_depth_non_emb_flops_m_per_tok": 112.2,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.09
       },
       {
         "arm": "Null-H2-NoGauge",
         "total_params": 19719707,
-        "realized_non_emb_flops_m_per_tok": 38.6,
         "val_ppl": 37.431,
         "val_mean_steps": 3.06,
         "peak_cuda_mib": 9989,
         "train_time_s": 89.1,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 38.6,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.06
       },
       {
         "arm": "Null-H3H4-FixedDepth",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 37.9,
         "val_ppl": 37.541,
         "val_mean_steps": 3.0,
         "peak_cuda_mib": 5085,
         "train_time_s": 55.1,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 37.9,
+        "expected_depth_non_emb_flops_m_per_tok": 37.9,
+        "val_executed_steps": 3.0,
+        "val_expected_steps": 3.0
       },
       {
         "arm": "Null-H5-UniformCE",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 39.0,
         "val_ppl": 37.708,
         "val_mean_steps": 3.09,
         "peak_cuda_mib": 9043,
         "train_time_s": 113.2,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 39.0,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.09
       },
       {
         "arm": "Null-H6-EuclideanTernary",
         "total_params": 19719707,
-        "realized_non_emb_flops_m_per_tok": 38.6,
         "val_ppl": 54.913,
         "val_mean_steps": 3.06,
         "peak_cuda_mib": 10025,
         "train_time_s": 102.6,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 38.6,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.06
       },
       {
         "arm": "Unlock-H11-Butterfly",
         "total_params": 14196123,
-        "realized_non_emb_flops_m_per_tok": 6.9,
         "val_ppl": 60.821,
         "val_mean_steps": 3.05,
         "peak_cuda_mib": 18862,
         "train_time_s": 3589.5,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 13.6,
+        "expected_depth_non_emb_flops_m_per_tok": 6.9,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.05
       },
       {
         "arm": "Unlock-H12-DeltaSparse",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 39.2,
         "val_ppl": 37.881,
         "val_mean_steps": 3.11,
         "peak_cuda_mib": 9043,
         "train_time_s": 114.9,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 39.2,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.11
       },
       {
         "arm": "Unlock-H13-ProximalProj",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 40.2,
         "val_ppl": 36.987,
         "val_mean_steps": 3.19,
         "peak_cuda_mib": 9237,
         "train_time_s": 117.7,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 40.2,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.19
       },
       {
         "arm": "Unlock-H14-ImplicitAdjoint",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 39.1,
         "val_ppl": 974.118,
         "val_mean_steps": 3.09,
         "peak_cuda_mib": 2883,
         "train_time_s": 65.9,
-        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829"
+        "hf_job_id": "ahrazzle/6b1b5fee1d2c2e31c0b40829",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 39.1,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.09
       },
       {
         "arm": "Unlock-H14-ImplicitAdjoint-v2",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 37.7,
         "val_ppl": 965.657,
         "val_mean_steps": 2.98,
         "peak_cuda_mib": 4121,
         "train_time_s": 75.6,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 37.7,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 2.98
       }
     ],
     "pre_sparse_wd_fix_reference_job1": [
       {
         "arm": "Baseline-Transformer",
         "total_params": 19798528,
-        "realized_non_emb_flops_m_per_tok": 38.5,
         "val_ppl": 32.42,
         "val_mean_steps": 6.0,
         "peak_cuda_mib": 4106,
         "train_time_s": 27.5,
-        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f"
+        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f",
+        "executed_non_emb_flops_m_per_tok": 38.5,
+        "expected_depth_non_emb_flops_m_per_tok": 38.5,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 6.0
       },
       {
         "arm": "Hone-Full-BF16",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 39.2,
         "val_ppl": 38.504,
         "val_mean_steps": 3.1,
         "peak_cuda_mib": 9058,
         "train_time_s": 116.5,
-        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f"
+        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 39.2,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.1
       },
       {
         "arm": "Hone-Full-Ternary",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 39.0,
         "val_ppl": 43.123,
         "val_mean_steps": 3.09,
         "peak_cuda_mib": 9053,
         "train_time_s": 154.6,
-        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f"
+        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 39.0,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.09
       },
       {
         "arm": "Null-H1-DenseFFN",
         "total_params": 19746746,
-        "realized_non_emb_flops_m_per_tok": 112.2,
         "val_ppl": 32.61,
         "val_mean_steps": 3.09,
         "peak_cuda_mib": 13557,
         "train_time_s": 109.2,
-        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f"
+        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f",
+        "executed_non_emb_flops_m_per_tok": 217.9,
+        "expected_depth_non_emb_flops_m_per_tok": 112.2,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.09
       },
       {
         "arm": "Null-H2-NoGauge",
         "total_params": 19719707,
-        "realized_non_emb_flops_m_per_tok": 38.5,
         "val_ppl": 37.344,
         "val_mean_steps": 3.05,
         "peak_cuda_mib": 9995,
         "train_time_s": 88.9,
-        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f"
+        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 38.5,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.05
       },
       {
         "arm": "Null-H3H4-FixedDepth",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 37.9,
         "val_ppl": 38.151,
         "val_mean_steps": 3.0,
         "peak_cuda_mib": 5094,
         "train_time_s": 55.6,
-        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f"
+        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f",
+        "executed_non_emb_flops_m_per_tok": 37.9,
+        "expected_depth_non_emb_flops_m_per_tok": 37.9,
+        "val_executed_steps": 3.0,
+        "val_expected_steps": 3.0
       },
       {
         "arm": "Null-H5-UniformCE",
         "total_params": 19725723,
-        "realized_non_emb_flops_m_per_tok": 39.1,
         "val_ppl": 38.227,
         "val_mean_steps": 3.09,
         "peak_cuda_mib": 9058,
         "train_time_s": 113.3,
-        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f"
+        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 39.1,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.09
       },
       {
         "arm": "Null-H6-EuclideanTernary",
         "total_params": 19719707,
-        "realized_non_emb_flops_m_per_tok": 37.9,
         "val_ppl": 55.611,
         "val_mean_steps": 3.0,
         "peak_cuda_mib": 10039,
         "train_time_s": 102.3,
-        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f"
+        "hf_job_id": "ahrazzle/6b1b5c321d2c2e31c0b3f62f",
+        "executed_non_emb_flops_m_per_tok": 75.8,
+        "expected_depth_non_emb_flops_m_per_tok": 37.9,
+        "val_executed_steps": 6.0,
+        "val_expected_steps": 3.0
       }
-    ]
+    ],
+    "flops_accounting_note": "Standard evaluation ran with early_exit_eval=False, so every adaptive_depth=True arm executed all k_max=6 dense refinement steps (75.8M non-emb FLOPs/tok for standard Hone core; 217.9M for Null-H1-DenseFFN; 13.6M for Unlock-H11-Butterfly). Executed FLOPs (executed_non_emb_flops_m_per_tok, val_executed_steps) and theoretical expected-depth FLOPs (expected_depth_non_emb_flops_m_per_tok, val_expected_steps) are separated below."
   },
   "suite_b_algorithmic": {
     "protocol": "1600 steps, bs=128, seq_len=64, MOD_P=23, N_ENTITIES=32, 512 static KB facts, 1-hop vs 3/4-hop modular & pointer-chasing chains",
@@ -300,7 +364,9 @@
         "B3_fact_kb_512_acc": 1.0,
         "adaptive_step_delta_hard_minus_easy": 0.0,
         "train_time_s": 26.3,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 36.2,
+        "executed_steps": 6.0
       },
       {
         "arm": "Hone-Full-BF16",
@@ -310,7 +376,9 @@
         "B3_fact_kb_512_acc": 1.0,
         "adaptive_step_delta_hard_minus_easy": -0.9,
         "train_time_s": 135.7,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 71.1,
+        "executed_steps": 6.0
       },
       {
         "arm": "Hone-Full-Ternary",
@@ -320,7 +388,9 @@
         "B3_fact_kb_512_acc": 1.0,
         "adaptive_step_delta_hard_minus_easy": -1.0,
         "train_time_s": 194.2,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 71.1,
+        "executed_steps": 6.0
       },
       {
         "arm": "Null-H1-DenseFFN",
@@ -330,7 +400,9 @@
         "B3_fact_kb_512_acc": 1.0,
         "adaptive_step_delta_hard_minus_easy": 0.19,
         "train_time_s": 137.6,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 213.2,
+        "executed_steps": 6.0
       },
       {
         "arm": "Null-H2-NoGauge",
@@ -340,7 +412,9 @@
         "B3_fact_kb_512_acc": 1.0,
         "adaptive_step_delta_hard_minus_easy": -0.36,
         "train_time_s": 98.5,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 71.1,
+        "executed_steps": 6.0
       },
       {
         "arm": "Null-H3H4-FixedDepth",
@@ -350,7 +424,9 @@
         "B3_fact_kb_512_acc": 1.0,
         "adaptive_step_delta_hard_minus_easy": 0.0,
         "train_time_s": 72.8,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 35.5,
+        "executed_steps": 3.0
       },
       {
         "arm": "Null-H5-UniformCE",
@@ -360,7 +436,9 @@
         "B3_fact_kb_512_acc": 1.0,
         "adaptive_step_delta_hard_minus_easy": -0.9,
         "train_time_s": 144.7,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 71.1,
+        "executed_steps": 6.0
       },
       {
         "arm": "Null-H6-EuclideanTernary",
@@ -370,7 +448,9 @@
         "B3_fact_kb_512_acc": 1.0,
         "adaptive_step_delta_hard_minus_easy": -0.3,
         "train_time_s": 116.0,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 71.1,
+        "executed_steps": 6.0
       },
       {
         "arm": "Unlock-H11-Butterfly",
@@ -380,7 +460,9 @@
         "B3_fact_kb_512_acc": 1.0,
         "adaptive_step_delta_hard_minus_easy": -0.13,
         "train_time_s": 1521.7,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 12.8,
+        "executed_steps": 6.0
       },
       {
         "arm": "Unlock-H12-DeltaSparse",
@@ -390,7 +472,9 @@
         "B3_fact_kb_512_acc": 1.0,
         "adaptive_step_delta_hard_minus_easy": -0.13,
         "train_time_s": 145.9,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 71.1,
+        "executed_steps": 6.0
       },
       {
         "arm": "Unlock-H13-ProximalProj",
@@ -400,7 +484,9 @@
         "B3_fact_kb_512_acc": 1.0,
         "adaptive_step_delta_hard_minus_easy": 0.12,
         "train_time_s": 148.4,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 71.1,
+        "executed_steps": 6.0
       },
       {
         "arm": "Unlock-H14-ImplicitAdjoint",
@@ -410,7 +496,9 @@
         "B3_fact_kb_512_acc": 0.994,
         "adaptive_step_delta_hard_minus_easy": 0.02,
         "train_time_s": 97.4,
-        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c"
+        "hf_job_id": "ahrazzle/6b1b76481d2c2e31c0b46d3c",
+        "executed_non_emb_flops_m_per_tok": 71.1,
+        "executed_steps": 6.0
       },
       {
         "arm": "Unlock-H8-WoodburyCtx",
@@ -422,9 +510,12 @@
         "train_time_s": 235.53,
         "hf_job_id": "ahrazzle/6b1b82917e960a4a6336c016",
         "total_params": 17891420,
-        "realized_non_emb_flops_m_per_tok": 36.57
+        "expected_depth_non_emb_flops_m_per_tok": 36.57,
+        "executed_non_emb_flops_m_per_tok": 72.3,
+        "executed_steps": 6.0
       }
-    ]
+    ],
+    "flops_accounting_note": "Suite B evaluation ran with early_exit_eval=False (seq_len=64), executing k_max=6 dense steps on all adaptive_depth=True arms (71.1M executed non-emb FLOPs/tok for standard Hone core vs 36.2M for Baseline-Transformer, 35.5M for Null-H3H4-FixedDepth, 213.2M for Null-H1-DenseFFN, 12.8M for Unlock-H11-Butterfly)."
   },
   "suite_h7_h14b_wishart_plasticity": {
     "pre_adapt_anchor_acc": 0.4772,

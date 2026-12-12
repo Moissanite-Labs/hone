@@ -23,7 +23,7 @@ import math
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
@@ -31,6 +31,7 @@ if _REPO_ROOT not in sys.path:
 
 import numpy as np
 import torch
+from torch.nn.attention import SDPBackend, sdpa_kernel
 
 from benchmarks.datasets import load_wikitext_bpe, make_synthetic_lm_streams
 from benchmarks.train_ablation import _seed_all, train_lm_arm
@@ -47,13 +48,54 @@ def compute_unigram_floor_ppl(train_tokens: np.ndarray, val_tokens: np.ndarray, 
     return round(math.exp(min(nll, 20.0)), 4)
 
 
+def estimate_jacobian_operator_2norm(
+    fn: Callable[[torch.Tensor], torch.Tensor],
+    z_star: torch.Tensor,
+    power_iters: int = 15,
+    seed: int = 1234,
+) -> float:
+    """Estimate operator 2-norm ||J||_2 = sqrt(lambda_max(J^T J)) via JVP/VJP power iteration.
+
+    Iterates v <- (J^T J v) / ||J^T J v||_2 using exact reverse-over-reverse JVP
+    (J v = d/du <J^T u, v>) paired with VJP (J^T (J v)) under the math SDPA backend,
+    then returns sqrt(v^T J^T J v) = ||J v||_2.
+    """
+    z_in = z_star.detach().float().requires_grad_(True)
+    with torch.enable_grad(), sdpa_kernel(SDPBackend.MATH):
+        z_out = fn(z_in)
+        if not z_out.requires_grad:
+            return 0.0
+        u_dummy = torch.zeros_like(z_out, requires_grad=True)
+        jtu = torch.autograd.grad(z_out, z_in, grad_outputs=u_dummy, create_graph=True, allow_unused=True)[0]
+        if jtu is None:
+            return 0.0
+
+        rng_g = torch.Generator(device="cpu").manual_seed(seed)
+        v = torch.randn(z_in.shape, generator=rng_g, dtype=torch.float32).to(z_in.device)
+        v = v / v.norm().clamp_min(1e-12)
+
+        lam_est = 0.0
+        for _ in range(max(1, int(power_iters))):
+            jv = torch.autograd.grad(jtu, u_dummy, grad_outputs=v, retain_graph=True)[0].detach()
+            jtjv = torch.autograd.grad(z_out, z_in, grad_outputs=jv, retain_graph=True)[0].detach()
+            lam_est = float((v * jtjv).sum().clamp_min(0.0).item())
+            w_norm = float(jtjv.norm().item())
+            if w_norm < 1e-12:
+                return 0.0
+            v = jtjv / w_norm
+
+        jv_final = torch.autograd.grad(jtu, u_dummy, grad_outputs=v, retain_graph=False)[0].detach()
+        lam_final = float((jv_final * jv_final).sum().clamp_min(0.0).item())
+    return math.sqrt(max(lam_final, lam_est))
+
+
 def estimate_contractive_diagnostics(
     model: HoneModel,
     val_batches: List[Tuple[torch.Tensor, torch.Tensor]],
     use_amp: bool,
-    power_iters: int = 10,
+    power_iters: int = 15,
 ) -> Dict[str, Any]:
-    """Measure exact empirical contraction ratios q_k and Jacobian spectral norm rho(dT/dz)."""
+    """Measure empirical contraction ratios q_k and Jacobian operator 2-norm ||dT/dz||_2."""
     model.eval()
     qs_mean: List[float] = []
     qs_last: List[float] = []
@@ -70,7 +112,7 @@ def estimate_contractive_diagnostics(
                 r_ends.append(float(aux["final_residual_norm"].item()))
                 per_step_ratios.append(aux["contraction_ratios"].detach().cpu().float().numpy())
 
-    # Exact power-iteration Jacobian spectral norm estimate ||J_iter||_2 on first validation slice
+    # Power iteration on J^T J via JVP/VJP to estimate operator 2-norm ||J||_2 = sqrt(lambda_max(J^T J))
     x_probe = val_batches[0][0][:4]
     with torch.no_grad():
         x0 = model.tok_emb(x_probe)
@@ -82,20 +124,13 @@ def estimate_contractive_diagnostics(
         for _ in range(model.cfg.k_max):
             z, _ = model.core._apply_contractive_step(z, x0, cos, sin)
 
-    z_star = z.detach().float().requires_grad_(True)
     x0_det = x0.detach().float()
-    rng_g = torch.Generator(device="cpu").manual_seed(1234)
-    v = torch.randn(z_star.shape, generator=rng_g, dtype=torch.float32).to(z_star.device)
-    v = v / v.norm().clamp_min(1e-8)
-    sigma = 0.0
-    for _ in range(power_iters):
-        with torch.enable_grad():
-            z_out, _ = model.core._apply_contractive_step(z_star, x0_det, cos, sin)
-            jtv = torch.autograd.grad((z_out * v).sum(), z_star, retain_graph=False)[0]
-        sigma = float(jtv.norm().item())
-        if sigma < 1e-8:
-            break
-        v = jtv / sigma
+    sigma_op2 = estimate_jacobian_operator_2norm(
+        lambda z_arg: model.core._apply_contractive_step(z_arg, x0_det, cos, sin)[0],
+        z,
+        power_iters=power_iters,
+        seed=1234,
+    )
 
     ratio_vec = [round(float(val), 4) for val in np.mean(per_step_ratios, axis=0)] if per_step_ratios else []
     return {
@@ -103,7 +138,7 @@ def estimate_contractive_diagnostics(
         "last_contraction_q": round(float(np.mean(qs_last)), 4) if qs_last else None,
         "contraction_ratios_per_step": ratio_vec,
         "final_residual_norm": round(float(np.mean(r_ends)), 5) if r_ends else None,
-        "jacobian_spectral_norm_est": round(sigma, 4),
+        "jacobian_operator_2norm_est": round(sigma_op2, 4),
     }
 
 
@@ -248,7 +283,7 @@ def main() -> None:
         print(
             f"[PHASE1] {arm_name:30s} val_ppl={summary['val_ppl']:8.3f} "
             f"vram={summary['peak_cuda_mib']:7.1f}MiB time={summary['train_time_s']:6.1f}s "
-            f"q={summary.get('mean_contraction_q', 'n/a')} rho={summary.get('jacobian_spectral_norm_est', 'n/a')}",
+            f"q={summary.get('mean_contraction_q', 'n/a')} op2={summary.get('jacobian_operator_2norm_est', 'n/a')}",
             flush=True,
         )
         del model

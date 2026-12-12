@@ -8,22 +8,26 @@ Two boundary conditions apply to everything below. First, every training run her
 
 ## 1. Phase 1: Contractive Steelman Repair Test of `H14a` (Implicit Fixed-Point Training)
 
-Scale-1 falsified unguarded `H14a` (1-step Jacobian-free backpropagation on a non-contractive residual loop stuck near the `992.6` unigram floor). Because a non-contractive loop violates the Banach hypothesis in `lean/HoneCore/ContractiveRefinement.lean`, we tested the strongest repaired version before excluding it from Scale-2: **`H14a-Contractive`**, which applies per-step spectral-norm Lipschitz enforcement (`gamma in {0.65, 0.80}`) with Banach residual damping (`alpha = 0.8`) and `m in {1, 2}` warm-started phantom gradient steps, plus an unrolled contractive control isolating the Lipschitz constraint from phantom truncation.
+Scale-1 falsified unguarded `H14a` (1-step Jacobian-free backpropagation on a non-contractive residual loop stuck near the `992.6` unigram floor). Because a non-contractive loop violates the Banach hypothesis in `lean/HoneCore/ContractiveRefinement.lean`, we tested a regularized repair before excluding it from Scale-2: **`H14a-Contractive`**, which applies per-layer spectral-norm capping (`contractive_spec_bound = 2.5`), feedback scaling (`gamma in {0.65, 0.80}`), Banach residual damping (`alpha = 0.8`), and `m in {1, 2}` warm-started phantom gradient steps, plus an unrolled control isolating the operator constraint from phantom truncation.
 
-**Scale-1 WT103 benchmark (`19.7M` params, `1,200` steps, `19.66M` tokens, `K = 6` forward steps, unigram floor `992.62` PPL; job `ahrazzle/6b1b890b7e960a4a6336e5f3`, `566s` H200 = `$0.79`):**
+**Scale-1 WT103 benchmark (`19.7M` params, `1,200` steps, `19.66M` tokens, `K_exec = 6` executed forward steps across all arms = `75.8M` non-emb FLOPs/tok, unigram floor `992.62` PPL; job `ahrazzle/6b1b890b7e960a4a6336e5f3`, `566s` H200 = `$0.79`):**
 
-| Arm | Val PPL | Delta vs Ref | Peak CUDA (MiB) | VRAM Cut | Mean $q$ | $\hat{\rho}(J)$ | Verdict |
+| Arm | Val PPL | Delta vs Ref | Peak CUDA (MiB) | VRAM Cut | Mean $q$ | Legacy $J^\top$ iter | Verdict |
 |---|---:|---:|---:|---:|---:|---:|---|
-| `Hone-Full-BF16` (explicit unrolled ref, $\bar{K}=3.15$) | `50.095` | `0.000` | `9,044.2` | `1.00x` | — | — | reference |
-| `H14a-Contractive-g080-Unrolled` (contractive, full BPTT) | `53.437` | `+3.342` | `8,867.5` | `1.02x` | `0.9034` | `1.1534` | isolates constraint cost |
+| `Hone-Full-BF16` (explicit unrolled ref, $K_{\text{exec}}=6$, $\bar{K}_{\text{exp}}=3.15$) | `50.095` | `0.000` | `9,044.2` | `1.00x` | — | — | reference |
+| `H14a-Contractive-g080-Unrolled` (regularized, full BPTT) | `53.437` | `+3.342` | `8,867.5` | `1.02x` | `0.9034` | `1.1534` | isolates constraint cost |
 | `H14a-Contractive-g080-m2` (best implicit, 2-step phantom) | `58.120` | `+8.025` | `3,956.9` | `2.29x` | `0.7375` | `0.9365` | **KILL (`> +1.5` PPL)** |
 | `H14a-Contractive-g065-m1` (1-step phantom) | `62.550` | `+12.456` | `2,729.2` | `3.31x` | `0.6753` | `0.9531` | **KILL (`> +1.5` PPL)** |
 | `H14a-Contractive-g080-m1` (1-step phantom) | `68.454` | `+18.359` | `2,729.2` | `3.31x` | `0.7125` | `0.8757` | **KILL (`> +1.5` PPL)** |
 
-Adding contraction genuinely repaired the catastrophic divergence from Scale-1: every contractive implicit arm converged smoothly (`58.12`–`68.45` PPL vs `992.62` unigram floor) with genuine contraction ratios (`q = 0.675`–`0.738`) and `2.29x`–`3.31x` lower peak activation memory. Even so, the best implicit arm (`g=0.80, m=2`) trailed explicit unrolled `Hone-Full-BF16` by **`+8.025` PPL (`+16.02%`)**, failing our Scale-2 inclusion gate (`<= +1.5` PPL).
+Two important methodological corrections apply to the Dec-10 H200 table above:
+1. **Spectral-cap implementation:** The historical Dec-10 H200 run used a 1-step power-iteration heuristic inside `GaugeQuantLinear._apply_spectral_bound`, which can underestimate the largest singular value and leave individual weights above the cap. `GaugeQuantLinear._apply_spectral_bound` now enforces the **exact largest-singular-value cap** (`||W||_2 <= spectral_bound`) via SVD.
+2. **Jacobian operator 2-norm vs. legacy $J^\top$ iteration:** The Dec-10 H200 script iterated repeated $J^\top$ multiplications (`Legacy J^T iter` above), which does **not** estimate the operator 2-norm $\|J\|_2$ on a nonnormal Jacobian. `benchmarks/run_phase1_h14a.py` now iterates on $J^\top J$ via JVP/VJP (`estimate_jacobian_operator_2norm`) and returns $\sqrt{\hat{\lambda}_{\max}(J^\top J)}$. Regenerating a sampled local Scale-0 diagnostic (`30` steps, `seed = 42`, exact SVD cap active, `15` JVP/VJP iterations; recorded in `benchmarks/results_phase1_h14a_dec10.json` under `local_scale0_jvp_vjp_diagnostic`) gives $\|J\|_2 = 1.6932$ (`g065-m1`), `1.9758` (`g080-m1`), `2.0046` (`g080-m2`), and `2.0970` (`g080-Unrolled`) even when empirical trajectory step ratios decay (`q = 0.4636–0.5136`). Per-layer capping at `2.5` therefore stabilizes trajectories relative to unguarded `H14a` but does **not** certify global Banach contractivity $\|dT/dz\|_2 < 1$ of the composed attention + SwiGLU step map.
 
-The unrolled contractive control decomposes that `+8.025` PPL gap cleanly into two separate obstructions:
-1. **`+3.342` PPL** from restricting the step operator to a contractive fixed point (`53.437` vs `50.095`), even with exact unrolled backprop;
+Even with that trajectory stabilization (`58.12`–`68.45` PPL vs `992.62` unigram floor, empirical `q = 0.675`–`0.738`, and `2.29x`–`3.31x` lower peak activation memory), the best implicit arm (`g=0.80, m=2`) trailed explicit unrolled `Hone-Full-BF16` by **`+8.025` PPL (`+16.02%`)**, failing our Scale-2 inclusion gate (`<= +1.5` PPL).
+
+The unrolled control decomposes that `+8.025` PPL gap cleanly into two separate obstructions:
+1. **`+3.342` PPL** from restricting the step operator to the damped step-invariant map (`53.437` vs `50.095`), even with exact unrolled backprop;
 2. **`+4.683` PPL** from truncating the Neumann series to 2 phantom steps (`58.120` vs `53.437`).
 
 **Decision:** `H14a` is recorded as `FALSIFIED_EVEN_WITH_CONTRACTION` for Scale-2 inclusion and excluded from the Scale-2 training loop. Scale-2 uses explicit bounded-depth refinement (`H3/H4`, `k_max = 4`). Note that Phase 1 ran at `K = 6` rather than the registered `H14` depth `K >= 8`, so the registered `K >= 8` column remains formally untested in `scale2_gate_measurements_dec10.json`.
@@ -40,29 +44,29 @@ Scale-2 braids the surviving Scale-1 operators into a single end-to-end model (`
 
 Job `ahrazzle/6b1b8df51d2c2e31c0b4f111` (`6,467s` H200 = `$8.98`, `vocab = 8192`, `seq_len = 256`, `40% WT103 / 60% FineWeb-Edu` train mix, held-out eval on both domains separately):
 
-| Arm | Params | Bit-Width | Realized FLOPs/tok | WT103 PPL | FWEDU PPL | Mean $\bar{K}$ | Route Weights `(core / mem / wb)` | Prox Violation |
+| Arm | Params | Bit-Width | Executed FLOPs/tok ($K_{\text{exec}}$) | Expected ACT Depth $\bar{K}$ (Implied FLOPs) | WT103 PPL | FWEDU PPL | Route Weights `(core / mem / wb)` | Prox Violation |
 |---|---:|---|---:|---:|---:|---:|---|---:|
-| `Hone-0-Scale2-Braided-Ternary` | `130.65M` | `1.64 bpw` core (`2.06` overall) | `299.7M` (`1.14x`) | **`30.8725`** | **`42.8301`** | `2.25` / `2.24` | `0.964 / 0.018 / 0.018` | `0.593 -> 5e-8` |
-| `Baseline-Transformer-Scale2-BF16` | `133.06M` | `16 bpw` BF16 (`249.0 MiB`) | `261.9M` (`1.00x`) | `24.0593` | `34.2218` | `12.00` | dense | — |
-| `Null-H6-Scale2-EuclideanTernary` | `130.62M` | `1.64 bpw` Euclidean ternary | `267.4M` (`1.02x`) | `36.6358` | `49.7896` | `2.02` / `1.98` | `0.011 / 0.982 / 0.008` | `0.075 -> 5e-8` |
+| `Hone-0-Scale2-Braided-Ternary` | `130.65M` | `1.64 bpw` core (`2.06` overall) | `534.3M` (`2.04x`, $K_{\text{exec}}=4$) | `2.25` / `2.24` (`299.7M`) | **`30.8725`** | **`42.8301`** | `0.964 / 0.018 / 0.018` | `0.593 -> 5e-8` |
+| `Baseline-Transformer-Scale2-BF16` | `133.06M` | `16 bpw` BF16 (`249.0 MiB`) | `261.9M` (`1.00x`, `12` layers) | `12.00` (`261.9M`) | `24.0593` | `34.2218` | dense | — |
+| `Null-H6-Scale2-EuclideanTernary` | `130.62M` | `1.64 bpw` Euclidean ternary | `534.3M` (`2.04x`, $K_{\text{exec}}=4$) | `2.02` / `1.98` (`267.4M`) | `36.6358` | `49.7896` | `0.011 / 0.982 / 0.008` | `0.075 -> 5e-8` |
 
 Two things stand out immediately in the LM table:
-1. **The spherical gauge (`H2/H6`) scales cleanly from `19.7M` to `131M`, and the router telemetry explains why.** Stripping $S^{d-1}$ gauge-fixing degrades WT103 PPL by `+5.763` (`30.873` vs `36.636`, a **`15.73%`** relative PPL reduction for `Hone-0`) and FineWeb-Edu PPL by `+6.960` (`42.830` vs `49.790`, **`13.98%`** relative reduction). Without the spherical gauge, the router in `Null-H6` effectively abandoned the noisy Euclidean ternary core (`core = 0.011`) and dumped `98.2%` of its weight into the static memory path, whereas `Hone-0` kept `96.4%`–`97.3%` active core routing.
-2. **Honest gap vs dense BF16 on LM:** At `1.64 bpw` ternary (`32.08 MiB` full binary = **`7.76x` smaller** than `249.0 MiB` BF16 dense), `Hone-0` sits `+28.32%` behind the `16 bpw` BF16 dense Transformer on WT103 (`+25.15%` on FineWeb-Edu) while spending `1.144x` realized non-embedding FLOPs/tok ($\bar{K}=2.25$ vs target `2.0`). Early-exit inference matched full unrolled eval to four decimal places (`30.8726` vs `30.8725` WT103; `42.8299` vs `42.8301` FWEDU). Closing that LM PPL gap likely needs a `2.1–2.6 bpw` spherical quantiser (`H2` registered regime) or longer QAT scheduling; ternary `1.64 bpw` alone does not match BF16 dense LM perplexity yet.
+1. **The spherical gauge (`H2/H6`) scales cleanly from `19.7M` to `131M` at matched executed FLOPs (`534.3M` vs `534.3M`), and the router telemetry explains why.** Stripping $S^{d-1}$ gauge-fixing degrades WT103 PPL by `+5.763` (`30.873` vs `36.636`, a **`15.73%`** relative PPL reduction for `Hone-0`) and FineWeb-Edu PPL by `+6.960` (`42.830` vs `49.790`, **`13.98%`** relative reduction). Without the spherical gauge, the router in `Null-H6` effectively abandoned the noisy Euclidean ternary core (`core = 0.011`) and dumped `98.2%` of its weight into the static memory path, whereas `Hone-0` kept `96.4%`–`97.3%` active core routing.
+2. **Honest gap vs dense BF16 on LM (and non-matched executed compute):** Because batched training and `early_exit_eval=False` validation run all `k_max = 4` refinement steps, both `Hone-0` and `Null-H6` executed **`534.3M` non-embedding FLOPs/tok (`2.04x` Baseline's `261.9M`)**, while ACT's expected depth was `2.25`/`2.24` (`299.7M` implied expected-depth FLOPs). At `1.64 bpw` ternary (`32.08 MiB` full binary = **`7.76x` smaller** than `249.0 MiB` BF16 dense), `Hone-0` still sits `+28.32%` behind the `16 bpw` BF16 dense Transformer on WT103 (`+25.15%` on FineWeb-Edu) despite executing `2.04x` as many batched FLOPs/tok. Batched `early_exit_eval=True` matched full unrolled eval to four decimal places (`30.8726` vs `30.8725` WT103; `42.8299` vs `42.8301` FWEDU), though batched early exit only skips a step once every token in the batch halts. Closing that LM PPL gap likely needs a `2.1–2.6 bpw` spherical quantiser (`H2` registered regime) or longer QAT scheduling; ternary `1.64 bpw` alone does not match BF16 dense LM perplexity yet.
 
 ### 2.2 Long-Range Multi-Hop Algorithmic Reasoning (`L = 256`, `2,000` steps)
 
 Job `ahrazzle/6b1b8df51d2c2e31c0b4f113` (`2,075s` H200 = `$2.88`, `vocab = 256`, `seq_len = 256`, binomial SEs shown alongside exact `n`):
 
-| Arm | Params | Realized FLOPs/tok | Overall (`n=1536`) | Val CE | `B1_easy` (`n=264`) | `B1_hard` (`n=264`) | `B2_assoc_L256` (`n=264`) | `B2_3hop_L256` (`n=264`) | `B3_kb512` (`n=480`) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `Hone-0-Scale2-Braided-Ternary` | `122.53M` | `270.8M` (`1.03x`) | **`52.02% +/- 1.27pp`** | **`1.5428`** | **`85.98% +/- 2.14pp`** ($\bar{K}=1.17$) | `5.68% +/- 1.42pp` ($\bar{K}=1.10$) | **`24.62% +/- 2.65pp`** ($\bar{K}=2.09$) | `4.55% +/- 1.28pp` ($\bar{K}=3.94$) | `100.0%` ($\bar{K}=1.84$) |
-| `Baseline-Transformer-Scale2-BF16` | `124.94M` | `261.9M` (`1.00x`) | `47.53% +/- 1.27pp` | `1.7894` | `69.32% +/- 2.84pp` | `5.68% +/- 1.42pp` | `16.29% +/- 2.27pp` | `3.41% +/- 1.12pp` | `100.0%` |
-| `Null-H6-Scale2-EuclideanTernary` | `122.49M` | `265.1M` (`1.01x`) | `39.58% +/- 1.25pp` | `2.0437` | `33.33% +/- 2.90pp` | `7.20% +/- 1.59pp` | `4.92% +/- 1.33pp` | `3.03% +/- 1.05pp` | `100.0%` |
+| Arm | Params | Executed FLOPs/tok ($K_{\text{exec}}$) | Expected ACT $\bar{K}$ (Implied FLOPs) | Overall (`n=1536`) | Val CE | `B1_easy` (`n=264`) | `B1_hard` (`n=264`) | `B2_assoc_L256` (`n=264`) | `B2_3hop_L256` (`n=264`) | `B3_kb512` (`n=480`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `Hone-0-Scale2-Braided-Ternary` | `122.53M` | `534.3M` (`2.04x`, $K_{\text{exec}}=4$) | `2.03` (`270.8M`) | **`52.02% +/- 1.27pp`** | **`1.5428`** | **`85.98% +/- 2.14pp`** ($\bar{K}=1.17$) | `5.68% +/- 1.42pp` ($\bar{K}=1.10$) | **`24.62% +/- 2.65pp`** ($\bar{K}=2.09$) | `4.55% +/- 1.28pp` ($\bar{K}=3.94$) | `100.0%` ($\bar{K}=1.84$) |
+| `Baseline-Transformer-Scale2-BF16` | `124.94M` | `261.9M` (`1.00x`, `12` layers) | `12.00` (`261.9M`) | `47.53% +/- 1.27pp` | `1.7894` | `69.32% +/- 2.84pp` | `5.68% +/- 1.42pp` | `16.29% +/- 2.27pp` | `3.41% +/- 1.12pp` | `100.0%` |
+| `Null-H6-Scale2-EuclideanTernary` | `122.49M` | `534.3M` (`2.04x`, $K_{\text{exec}}=4$) | `1.98` (`265.1M`) | `39.58% +/- 1.25pp` | `2.0437` | `33.33% +/- 2.90pp` | `7.20% +/- 1.59pp` | `4.92% +/- 1.33pp` | `3.03% +/- 1.05pp` | `100.0%` |
 
-On algorithmic reasoning at `L = 256`, the braided `1.64 bpw` ternary `Hone-0` **outperforms the `16 bpw` BF16 dense Transformer** by **`+4.49 pp`** overall (`52.02%` vs `47.53%`, `-0.2465` nats val CE, `1.034x` FLOPs/tok): `+16.66 pp` on `B1_easy` and **`+8.33 pp` (`1.51x`)** on `B2_assoc_L256`. Against the Euclidean-ternary null (`Null-H6`), the spherical gauge adds **`+12.44 pp`** overall (`5.00x` on `B2_assoc_L256` and `2.58x` on `B1_easy`).
+On algorithmic reasoning at `L = 256`, the spherical gauge adds **`+12.44 pp`** overall against the iso-executed-FLOP Euclidean-ternary null (`Null-H6`, `534.3M` vs `534.3M` executed FLOPs/tok: `5.00x` on `B2_assoc_L256` and `2.58x` on `B1_easy`). Against the `16 bpw` BF16 dense Transformer, braided `1.64 bpw` `Hone-0` scores **`+4.49 pp`** higher overall (`52.02%` vs `47.53%`, `-0.2465` nats val CE; `+16.66 pp` on `B1_easy`, `+8.33 pp` on `B2_assoc_L256`), **but this comparison is NOT compute-matched**: batched training and `early_exit_eval=False` evaluation executed all `k_max = 4` steps (`534.3M` FLOPs/tok = `2.04x` Baseline's `261.9M`; `958.3` facts/executed-GFLOP vs Baseline's `1955.1`), whereas `1.03x` (`270.8M`) reflects ACT's expected depth rather than executed compute.
 
-Two caveats belong right beside that gain:
+Two additional caveats belong right beside that result:
 - Neither `Hone-0` nor the dense BF16 baseline solved the hardest `4–5`-hop tasks (`B1_hard = 5.68%`, `B2_3hop_L256 = 4.55%` vs `3.41%`) within `2,000` steps.
 - Adaptive depth behaved unevenly across task families: `Hone-0` spent `3.94` steps on `B2_3hop_L256` vs `2.09` on `B2_assoc_L256` and `1.17` on `B1_easy`, but dropped to `1.10` steps on `B1_hard` (where it had not yet escaped the chance basin), yielding a slightly negative `B1_hard - B1_easy` delta (`-0.074`).
 
@@ -94,7 +98,7 @@ Two structural insights emerge from comparing the Algo and LM `H7` runs:
 
 ## 3. Phase 3: Real End-to-End Local CPU SRAM Execution (`< 300 MiB` Local RAM)
 
-We downloaded only the compact packed binary (`hone_scale2_167bpw.hsram`) and calibrated patch (`hone_scale2_skillb_cal.wpatch`) into a local staging directory outside the repository (`WEIGHTS=0` in git) and ran `benchmarks/bench_scale2_local_sram.py` with **`pytorch_imported = False`** (pure NumPy + C11 `csrc/hone_sram_lut.c` compiled with `gcc -O3 -march=native -shared -fPIC -std=c11 -Wall -Wextra -Werror`, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`) on an **11th Gen Intel Core i9-11900H (`24 MiB` L3 cache)**.
+We downloaded only the compact packed binary (`hone_scale2_167bpw.hsram`) and calibrated patch (`hone_scale2_skillb_cal.wpatch`) into a local staging directory outside the repository (`WEIGHTS=0` in git) and ran `benchmarks/bench_scale2_local_sram.py` with **`pytorch_imported = False`** (pure NumPy + C11 `hone/csrc/hone_sram_lut.c` compiled with `gcc -O3 -march=native -shared -fPIC -std=c11 -Wall -Wextra -Werror`, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`) on an **11th Gen Intel Core i9-11900H (`24 MiB` L3 cache)**.
 
 ### 3.1 Whole-Model Footprint vs 3-Block Bank Footprint
 
@@ -111,9 +115,8 @@ We downloaded only the compact packed binary (`hone_scale2_167bpw.hsram`) and ca
   - Max single-layer C11 matvec error: **`1.073e-06`** (`<= 1e-4` gate clear).
   - End-to-end C11 vs PyTorch-with-INT8-emb max logit error: **`0.005427`**; vs FP32-emb: `0.05553` max / `0.00875` mean; **`top1_token_agreement = 1.0000`**; **`logit_cosine_similarity = 0.999984`**.
 - **Real single-threaded autoregressive decode (6-token warmup + 16 tokens, full `130.65M` model):**
-  - Adaptive early-exit (`3.375` mean steps): **`35.07 tok/s`** (`28.51 ms/tok`).
   - Full depth (`4.000` steps): **`30.31 tok/s`** (`33.00 ms/tok`).
-  - Ratio: `1.157x` observed vs `4.000 / 3.375 = 1.185x` theoretical step ratio.
+  - Historical Dec-10 early-exit measurement (`3.375` mean steps): `35.07 tok/s` (`28.51 ms/tok`, `1.157x` vs full depth). *Correction:* the Dec-10 early-exit path skipped deeper KV and Woodbury updates for early-exited tokens; `HoneCpuSramRuntime.decode_token(..., early_exit=True)` now lazily backfills deeper KV cache and Woodbury state from each early-exited token's frozen state whenever a later token runs deeper, restoring `< 1e-4` parity with PyTorch `early_exit_eval=True` (early-exit throughput with lazy backfill has not yet been re-timed on the `131M` binary).
 - **3-block (`21` trained Scale-2 matrices, `30.87M` weights) bank comparison on identical dequantised weights (all checksums `-5.481`, BF16 `-5.44`):**
 
 | Format (Single Thread, Identical Dequantised Trained Weights) | Bank Size | DRAM Cut | ms / pass | Speedup (Ternary5 / Ref) |

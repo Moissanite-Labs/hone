@@ -636,6 +636,7 @@ class IterativeRefinementCore(nn.Module):
 
         still_running = torch.ones((B, T), device=x.device, dtype=torch.bool)
         steps_taken = torch.zeros((B, T), device=x.device, dtype=torch.float32)
+        executed_k = 0
 
         for k in range(self.k_max):
             if early_exit_eval and (not self.training) and (not still_running.any()):
@@ -643,6 +644,8 @@ class IterativeRefinementCore(nn.Module):
                 res_norms.append(zero_bt)
                 active_fracs.append(torch.tensor(0.0, device=x.device))
                 continue
+
+            executed_k += 1
 
             if k < n_nograd:
                 with torch.no_grad():
@@ -689,6 +692,7 @@ class IterativeRefinementCore(nn.Module):
         aux: Dict[str, torch.Tensor] = {
             "expected_steps": steps_taken,
             "mean_steps": steps_taken.mean(),
+            "executed_steps": torch.tensor(float(executed_k), device=x.device, dtype=torch.float32),
             "residual_norms": r_stack,
             "halt_probs": F.one_hot(
                 (steps_taken.long().clamp(1, self.k_max) - 1),
@@ -743,6 +747,7 @@ class IterativeRefinementCore(nn.Module):
             aux = {
                 "expected_steps": steps_tensor,
                 "mean_steps": steps_tensor.mean(),
+                "executed_steps": torch.tensor(float(self.k_fixed), device=x.device, dtype=torch.float32),
                 "residual_norms": torch.stack(res_norms, dim=-1),  # [B, T, K_fixed]
                 "halt_probs": F.one_hot(
                     torch.full((B, T), self.k_fixed - 1, device=x.device, dtype=torch.long),
@@ -772,6 +777,7 @@ class IterativeRefinementCore(nn.Module):
         # exact phantom_grad_steps differentiable refinement step(s) at the converged fixed point x*!
         use_jfb = self.implicit_adjoint and self.training
         log_r_ref = math.log(0.25)
+        executed_k = 0
 
         for k in range(self.k_max):
             if early_exit_eval and (not self.training) and (not still_running.any()):
@@ -781,6 +787,7 @@ class IterativeRefinementCore(nn.Module):
                 active_fracs_list.append(torch.tensor(0.0, device=x.device))
                 continue
 
+            executed_k += 1
             if use_jfb:
                 with torch.no_grad():
                     h_next, last_step_aux = self._apply_step(h, k, cos, sin, constraint_fn=constraint_fn)
@@ -848,6 +855,7 @@ class IterativeRefinementCore(nn.Module):
         aux = {
             "expected_steps": expected_steps,                        # [B, T]
             "mean_steps": expected_steps.mean(),                     # scalar
+            "executed_steps": torch.tensor(float(executed_k), device=x.device, dtype=torch.float32),
             "residual_norms": torch.stack(res_norms_list, dim=-1),   # [B, T, K_max]
             "halt_probs": torch.stack(halt_probs_list, dim=-1),      # [B, T, K_max]
             "delta_active_per_step": af_stack,                       # [K_max]

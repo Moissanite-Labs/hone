@@ -42,7 +42,22 @@ _STANDALONE_C_LIB: Optional[ctypes.CDLL] = None
 
 
 def _c_source_path() -> Path:
-    return Path(__file__).resolve().parent.parent / "csrc" / "hone_sram_lut.c"
+    return Path(__file__).resolve().parent / "csrc" / "hone_sram_lut.c"
+
+
+def _read_c_source_bytes() -> bytes:
+    """Read packaged hone/csrc/hone_sram_lut.c without importing PyTorch."""
+    src = _c_source_path()
+    if src.exists():
+        return src.read_bytes()
+    # Fallback for zipped/non-filesystem package loaders.
+    from importlib import resources as importlib_resources
+
+    try:
+        res = importlib_resources.files("hone").joinpath("csrc", "hone_sram_lut.c")
+        return res.read_bytes()
+    except (FileNotFoundError, ModuleNotFoundError, TypeError) as exc:
+        raise FileNotFoundError(f"Packaged C11 SRAM kernel source missing: {src}") from exc
 
 
 def _configure_c11_signatures(lib: ctypes.CDLL) -> None:
@@ -84,18 +99,20 @@ def _configure_c11_signatures(lib: ctypes.CDLL) -> None:
 
 
 def load_c11_sram_lib(force_rebuild: bool = False) -> ctypes.CDLL:
-    """JIT-compile and load csrc/hone_sram_lut.c into /tmp cache without importing PyTorch."""
+    """JIT-compile and load packaged hone/csrc/hone_sram_lut.c into /tmp cache without importing PyTorch."""
     global _STANDALONE_C_LIB
     if _STANDALONE_C_LIB is not None and not force_rebuild:
         return _STANDALONE_C_LIB
 
-    src = _c_source_path()
-    if not src.exists():
-        raise FileNotFoundError(f"C11 SRAM kernel source missing: {src}")
-
-    src_hash = hashlib.sha256(src.read_bytes()).hexdigest()[:16]
+    src_bytes = _read_c_source_bytes()
+    src_hash = hashlib.sha256(src_bytes).hexdigest()[:16]
     cache_dir = Path(tempfile.gettempdir()) / "hone_c11_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
+    staged_src = cache_dir / f"hone_sram_lut_{src_hash}.c"
+    if not staged_src.exists():
+        tmp_src = cache_dir / f"hone_sram_lut_{src_hash}_{os.getpid()}.c"
+        tmp_src.write_bytes(src_bytes)
+        os.replace(tmp_src, staged_src)
     so_path = cache_dir / f"libhone_sram_{src_hash}.so"
 
     if force_rebuild or not so_path.exists():
@@ -103,14 +120,14 @@ def load_c11_sram_lib(force_rebuild: bool = False) -> ctypes.CDLL:
         cmd = [
             "gcc", "-O3", "-march=native", "-shared", "-fPIC", "-std=c11",
             "-Wall", "-Wextra", "-Werror",
-            str(src), "-o", str(tmp_so), "-lm",
+            str(staged_src), "-o", str(tmp_so), "-lm",
         ]
         res = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if res.returncode != 0:
             cmd_fb = [
                 "gcc", "-O3", "-shared", "-fPIC", "-std=c11",
                 "-Wall", "-Wextra",
-                str(src), "-o", str(tmp_so), "-lm",
+                str(staged_src), "-o", str(tmp_so), "-lm",
             ]
             res2 = subprocess.run(cmd_fb, capture_output=True, text=True, check=False)
             if res2.returncode != 0:
@@ -625,6 +642,8 @@ class HoneCpuSramRuntime:
             "pos": 0,
             "k_cache": np.zeros((self._k_max, self._n_layers, self._n_kv_heads, max_len, self._head_dim), dtype=np.float32),
             "v_cache": np.zeros((self._k_max, self._n_layers, self._n_kv_heads, max_len, self._head_dim), dtype=np.float32),
+            "frozen_h": np.zeros((max_len, self._d), dtype=np.float32),
+            "filled_until": np.zeros(self._k_max, dtype=np.int32),
         }
         if self.cfg.get("use_woodbury_context", False):
             wdk = int(self.cfg["woodbury_key_dim"])
@@ -685,24 +704,133 @@ class HoneCpuSramRuntime:
         gate = float(self._views["core.memory.res_gate"][0])
         return (acc * gate).astype(np.float32)
 
-    def _woodbury_1tok(self, x: np.ndarray, step_idx: int, state: Dict[str, Any]) -> np.ndarray:
+    def _woodbury_1tok(
+        self,
+        x: np.ndarray,
+        step_idx: int,
+        state: Dict[str, Any],
+        update_only: bool = False,
+    ) -> Optional[np.ndarray]:
         h = self._norm(x)
         k = self.c11_linear("core.woodbury_ctx.wk", h)
         v = self.c11_linear("core.woodbury_ctx.wv", h)
-        q = self.c11_linear("core.woodbury_ctx.wq", h)
         k = k / max(float(np.linalg.norm(k)), self._eps)
-        q = q / max(float(np.linalg.norm(q)), self._eps)
 
         P = state["wb_P"][step_idx]
         M = state["wb_M"][step_idx]
-        out_k = M @ (P @ q)
+        out: Optional[np.ndarray] = None
+        if not update_only:
+            q = self.c11_linear("core.woodbury_ctx.wq", h)
+            q = q / max(float(np.linalg.norm(q)), self._eps)
+            out_k = M @ (P @ q)
+            out = self.c11_linear("core.woodbury_ctx.wo", out_k)
         pk = P @ k
         denom = 1.0 + float(np.dot(k, pk))
         P -= np.outer(pk, pk) / denom
         M += np.outer(v, k)
-        out = self.c11_linear("core.woodbury_ctx.wo", out_k)
+        if update_only or out is None:
+            return None
         gate = float(self._views["core.woodbury_ctx.res_gate"][0])
         return (out * gate).astype(np.float32)
+
+    def _run_step_1tok(
+        self,
+        h_prev: np.ndarray,
+        pos: int,
+        k: int,
+        state: Dict[str, Any],
+        compute_output: bool = True,
+    ) -> Optional[np.ndarray]:
+        """Run refinement step k at sequence position pos, maintaining exact KV & Woodbury history.
+
+        When compute_output=False, lazily backfills KV cache and Woodbury fast-weight updates for
+        an earlier halted token's frozen state h_prev so deeper tokens see the exact causal history.
+        """
+        h_in = self._step_modulate(h_prev, k)
+        if "core.butterfly_mixer.cayley_t" in self._views:
+            mix_g = (1.0 / (1.0 + math.exp(-float(self._views["core.butterfly_mix_gate"][0])))) * 0.25
+            bf_out = _apply_butterfly_1tok_np(
+                h_in,
+                self._views["core.butterfly_mixer.cayley_t"],
+                self._views["core.butterfly_mixer.fixed_signs"],
+                self._views["core.butterfly_mixer.row_scale"],
+                self._d,
+                self._d,
+            )
+            h_in = (1.0 - mix_g) * h_in + mix_g * bf_out
+
+        has_wb = "wb_P" in state
+        h_core = h_in.copy()
+        for bi in range(self._n_layers):
+            hn1 = self._norm(h_core, f"core.blocks.{bi}.norm1.weight")
+            kk = self.c11_linear(f"core.blocks.{bi}.attn.wk", hn1).reshape(self._n_kv_heads, self._head_dim)
+            vv = self.c11_linear(f"core.blocks.{bi}.attn.wv", hn1).reshape(self._n_kv_heads, self._head_dim)
+
+            kk = _apply_rope_1tok_np(kk, pos, self._rope_theta)
+            kb_key = f"core.blocks.{bi}.attn.k_bias"
+            if kb_key in self._views:
+                kb_rot = _apply_rope_1tok_np(self._views[kb_key], pos, self._rope_theta)
+                kk = kk + kb_rot
+
+            state["k_cache"][k, bi, :, pos, :] = kk
+            state["v_cache"][k, bi, :, pos, :] = vv
+
+            if (not compute_output) and (not has_wb) and (bi == self._n_layers - 1):
+                return None
+
+            q = self.c11_linear(f"core.blocks.{bi}.attn.wq", hn1).reshape(self._n_heads, self._head_dim)
+            q = _apply_rope_1tok_np(q, pos, self._rope_theta)
+
+            attn_out = np.empty((self._n_heads, self._head_dim), dtype=np.float32)
+            inv_sd = 1.0 / math.sqrt(float(self._head_dim))
+            for hi in range(self._n_heads):
+                kvh = hi // self._n_rep
+                k_seq = state["k_cache"][k, bi, kvh, : pos + 1, :]
+                v_seq = state["v_cache"][k, bi, kvh, : pos + 1, :]
+                sc = (k_seq @ q[hi]) * inv_sd
+                pw = _softmax_np(sc)
+                attn_out[hi] = pw @ v_seq
+            h_core = h_core + self.c11_linear(f"core.blocks.{bi}.attn.wo", attn_out.reshape(self._d))
+
+            hn2 = self._norm(h_core, f"core.blocks.{bi}.norm2.weight")
+            fg = self.c11_linear(f"core.blocks.{bi}.ffn.w_gate", hn2)
+            fu = self.c11_linear(f"core.blocks.{bi}.ffn.w_up", hn2)
+            h_core = h_core + self.c11_linear(f"core.blocks.{bi}.ffn.w_down", _silu_np(fg) * fu)
+
+        if not compute_output:
+            if has_wb:
+                if "core.path_router.weight" in self._views:
+                    self._woodbury_1tok(h_core, k, state, update_only=True)
+                else:
+                    wb_in = (h_core + self._memory_1tok(h_core)) if self._k1_u is not None else h_core
+                    self._woodbury_1tok(wb_in, k, state, update_only=True)
+            return None
+
+        core_delta = h_core - h_in
+        if "core.path_router.weight" in self._views:
+            rn = self._norm(h_core)
+            rl = (
+                (self._views["core.path_router.weight"] @ rn)
+                + self._views["core.path_router.bias"]
+                + self._views["core.path_step_bias"][k]
+            )
+            rw = _softmax_np(rl) * 3.0
+            h_cand = h_in + rw[0] * core_delta
+            if self._k1_u is not None:
+                h_cand = h_cand + rw[1] * self._memory_1tok(h_core)
+            if has_wb:
+                wb_delta = self._woodbury_1tok(h_core, k, state, update_only=False)
+                if wb_delta is not None:
+                    h_cand = h_cand + rw[2] * wb_delta
+        else:
+            h_cand = h_core
+            if self._k1_u is not None:
+                h_cand = h_cand + self._memory_1tok(h_cand)
+            if has_wb:
+                wb_delta = self._woodbury_1tok(h_cand, k, state, update_only=False)
+                if wb_delta is not None:
+                    h_cand = h_cand + wb_delta
+        return h_cand
 
     def decode_token(
         self,
@@ -713,6 +841,14 @@ class HoneCpuSramRuntime:
     ) -> Tuple[Optional[np.ndarray], Dict[str, float]]:
         """Run one complete autoregressive token step through the C11 1.67 bpw SRAM engine."""
         pos = int(state["pos"])
+        max_len = int(state["k_cache"].shape[3])
+        if pos >= max_len:
+            raise ValueError(f"Decode position {pos} exceeds allocated max_len={max_len}")
+        if "frozen_h" not in state:
+            state["frozen_h"] = np.zeros((max_len, self._d), dtype=np.float32)
+        if "filled_until" not in state:
+            state["filled_until"] = np.full(self._k_max, pos, dtype=np.int32)
+
         emb_q = self._views["tok_emb.int8"][token_id].astype(np.float32)
         emb_s = float(self._views["tok_emb.scale"][token_id])
         x = emb_q * emb_s
@@ -723,6 +859,7 @@ class HoneCpuSramRuntime:
         cum_p = 0.0
         x_acc = np.zeros_like(h)
         steps_used = 0
+        backfilled_steps = 0
         adaptive = bool(self.cfg.get("adaptive_depth", True))
         k_lim = self._k_max if adaptive else int(self.cfg.get("k_fixed", 2))
         halt_eps = float(self.cfg.get("halt_eps", 0.01))
@@ -730,73 +867,19 @@ class HoneCpuSramRuntime:
         log_r_ref = math.log(0.25)
 
         for k in range(k_lim):
+            # Lazily reconstruct deeper KV cache and Woodbury fast-weight state for any earlier
+            # token that exited before step k, matching PyTorch early_exit_eval=True exactly.
+            while int(state["filled_until"][k]) < pos:
+                p_back = int(state["filled_until"][k])
+                self._run_step_1tok(state["frozen_h"][p_back], p_back, k, state, compute_output=False)
+                state["filled_until"][k] = p_back + 1
+                backfilled_steps += 1
+
             steps_used += 1
-            h_in = self._step_modulate(h, k)
-            if "core.butterfly_mixer.cayley_t" in self._views:
-                mix_g = (1.0 / (1.0 + math.exp(-float(self._views["core.butterfly_mix_gate"][0])))) * 0.25
-                bf_out = _apply_butterfly_1tok_np(
-                    h_in,
-                    self._views["core.butterfly_mixer.cayley_t"],
-                    self._views["core.butterfly_mixer.fixed_signs"],
-                    self._views["core.butterfly_mixer.row_scale"],
-                    self._d,
-                    self._d,
-                )
-                h_in = (1.0 - mix_g) * h_in + mix_g * bf_out
-
-            h_core = h_in.copy()
-            for bi in range(self._n_layers):
-                hn1 = self._norm(h_core, f"core.blocks.{bi}.norm1.weight")
-                q = self.c11_linear(f"core.blocks.{bi}.attn.wq", hn1).reshape(self._n_heads, self._head_dim)
-                kk = self.c11_linear(f"core.blocks.{bi}.attn.wk", hn1).reshape(self._n_kv_heads, self._head_dim)
-                vv = self.c11_linear(f"core.blocks.{bi}.attn.wv", hn1).reshape(self._n_kv_heads, self._head_dim)
-
-                q = _apply_rope_1tok_np(q, pos, self._rope_theta)
-                kk = _apply_rope_1tok_np(kk, pos, self._rope_theta)
-                kb_key = f"core.blocks.{bi}.attn.k_bias"
-                if kb_key in self._views:
-                    kb_rot = _apply_rope_1tok_np(self._views[kb_key], pos, self._rope_theta)
-                    kk = kk + kb_rot
-
-                state["k_cache"][k, bi, :, pos, :] = kk
-                state["v_cache"][k, bi, :, pos, :] = vv
-
-                attn_out = np.empty((self._n_heads, self._head_dim), dtype=np.float32)
-                inv_sd = 1.0 / math.sqrt(float(self._head_dim))
-                for hi in range(self._n_heads):
-                    kvh = hi // self._n_rep
-                    k_seq = state["k_cache"][k, bi, kvh, : pos + 1, :]
-                    v_seq = state["v_cache"][k, bi, kvh, : pos + 1, :]
-                    sc = (k_seq @ q[hi]) * inv_sd
-                    pw = _softmax_np(sc)
-                    attn_out[hi] = pw @ v_seq
-                h_core = h_core + self.c11_linear(f"core.blocks.{bi}.attn.wo", attn_out.reshape(self._d))
-
-                hn2 = self._norm(h_core, f"core.blocks.{bi}.norm2.weight")
-                fg = self.c11_linear(f"core.blocks.{bi}.ffn.w_gate", hn2)
-                fu = self.c11_linear(f"core.blocks.{bi}.ffn.w_up", hn2)
-                h_core = h_core + self.c11_linear(f"core.blocks.{bi}.ffn.w_down", _silu_np(fg) * fu)
-
-            core_delta = h_core - h_in
-            if "core.path_router.weight" in self._views:
-                rn = self._norm(h_core)
-                rl = (
-                    (self._views["core.path_router.weight"] @ rn)
-                    + self._views["core.path_router.bias"]
-                    + self._views["core.path_step_bias"][k]
-                )
-                rw = _softmax_np(rl) * 3.0
-                h_cand = h_in + rw[0] * core_delta
-                if self._k1_u is not None:
-                    h_cand = h_cand + rw[1] * self._memory_1tok(h_core)
-                if "wb_P" in state:
-                    h_cand = h_cand + rw[2] * self._woodbury_1tok(h_core, k, state)
-            else:
-                h_cand = h_core
-                if self._k1_u is not None:
-                    h_cand = h_cand + self._memory_1tok(h_cand)
-                if "wb_P" in state:
-                    h_cand = h_cand + self._woodbury_1tok(h_cand, k, state)
+            h_cand = self._run_step_1tok(h, pos, k, state, compute_output=True)
+            if h_cand is None:
+                raise RuntimeError("Internal decode error: _run_step_1tok returned None")
+            state["filled_until"][k] = pos + 1
 
             raw_g = float(self._views["core.step_cond.res_gates"][k])
             gate = math.log1p(math.exp(raw_g)) if raw_g < 20.0 else raw_g
@@ -835,6 +918,7 @@ class HoneCpuSramRuntime:
                 if early_exit and cum_p >= 1.0 - halt_eps:
                     break
 
+        state["frozen_h"][pos] = h
         state["pos"] = pos + 1
         h_final = (x_acc / max(cum_p, 1e-6)) if adaptive else h
         h_out = self._norm(h_final, "out_norm.weight")
@@ -845,7 +929,7 @@ class HoneCpuSramRuntime:
             emb_sc_all = self._views["tok_emb.scale"]
             logits = ((emb_q_all.astype(np.float32) @ h_out) * emb_sc_all).astype(np.float32)
 
-        return logits, {"steps_used": float(steps_used)}
+        return logits, {"steps_used": float(steps_used), "backfilled_steps": float(backfilled_steps)}
 
 
 def load_hone_sram_into_model(

@@ -6,6 +6,7 @@
   "seed": 42,
   "phase1_h14a_verdict": "FALSIFIED_EVEN_WITH_CONTRACTION",
   "h14a_included_in_scale2": false,
+  "compute_accounting_note": "Batched training and early_exit_eval=False algorithmic evaluation execute all k_max=4 steps for Hone-0 and Null-H6 (534,302,720 non-embedding FLOPs/tok = 2.040x Baseline's 261,881,856). Expected ACT depth and expected-depth FLOPs are reported separately from executed FLOPs.",
   "algo_suite": {
     "seq_len": 256,
     "vocab_size": 256,
@@ -16,7 +17,11 @@
       "arm": "Hone-0-Scale2-Braided-Ternary",
       "kind": "hone",
       "total_params": 122528228,
-      "realized_non_emb_flops_per_tok": 270838049,
+      "target_non_emb_flops_per_tok": 267151360,
+      "executed_non_emb_flops_per_tok": 534302720,
+      "expected_depth_non_emb_flops_per_tok": 270838049,
+      "val_expected_steps": 2.0276,
+      "val_executed_steps": 4.0,
       "steps_completed": 2000,
       "train_time_s": 842.65,
       "peak_cuda_mib": 36845.5,
@@ -49,14 +54,19 @@
           "n": 480
         }
       },
-      "facts_per_gflop": 1890.4,
+      "facts_per_executed_gflop": 958.3,
+      "facts_per_expected_depth_gflop": 1890.4,
       "adaptive_step_delta_hard_minus_easy": -0.0738
     },
     {
       "arm": "Baseline-Transformer-Scale2-BF16",
       "kind": "baseline",
       "total_params": 124937216,
-      "realized_non_emb_flops_per_tok": 261881856,
+      "target_non_emb_flops_per_tok": 261881856,
+      "executed_non_emb_flops_per_tok": 261881856,
+      "expected_depth_non_emb_flops_per_tok": 261881856,
+      "val_expected_steps": 12.0,
+      "val_executed_steps": 12.0,
       "steps_completed": 2000,
       "train_time_s": 162.73,
       "peak_cuda_mib": 12965.9,
@@ -89,14 +99,19 @@
           "n": 480
         }
       },
-      "facts_per_gflop": 1955.1,
+      "facts_per_executed_gflop": 1955.1,
+      "facts_per_expected_depth_gflop": 1955.1,
       "adaptive_step_delta_hard_minus_easy": 0.0
     },
     {
       "arm": "Null-H6-Scale2-EuclideanTernary",
       "kind": "hone",
       "total_params": 122490916,
-      "realized_non_emb_flops_per_tok": 265070251,
+      "target_non_emb_flops_per_tok": 267151360,
+      "executed_non_emb_flops_per_tok": 534302720,
+      "expected_depth_non_emb_flops_per_tok": 265070251,
+      "val_expected_steps": 1.9844,
+      "val_executed_steps": 4.0,
       "steps_completed": 2000,
       "train_time_s": 691.57,
       "peak_cuda_mib": 39759.0,
@@ -129,7 +144,8 @@
           "n": 480
         }
       },
-      "facts_per_gflop": 1931.6,
+      "facts_per_executed_gflop": 958.3,
+      "facts_per_expected_depth_gflop": 1931.6,
       "adaptive_step_delta_hard_minus_easy": -0.0803
     }
   ],

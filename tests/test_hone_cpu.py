@@ -9,11 +9,15 @@ Zero bare `assert` statements so behavior is identical across:
 from __future__ import annotations
 
 import json
+import math
 import os
 import resource
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 import zlib
 from pathlib import Path
 from typing import Callable, List, Tuple
@@ -187,9 +191,100 @@ def test_h3_h4_adaptive_vs_fixed_depth() -> None:
     _check(torch.isfinite(logits_ee).all().item(), "Early-exit eval produced non-finite logits")
     _check(1.0 <= float(aux_ee["mean_steps"].item()) <= float(cfg_adapt.k_max), "Early-exit steps out of bounds")
 
-    # Fixed null uses exact k_fixed
+    # Fixed null uses exact k_fixed for both expected and executed steps
     _, aux_f = m_fixed(ids)
     _check(abs(float(aux_f["mean_steps"].item()) - float(cfg_fixed.k_fixed)) < 1e-6, "Fixed null mean_steps != k_fixed")
+    _check(abs(float(aux_f["executed_steps"].item()) - float(cfg_fixed.k_fixed)) < 1e-6, "Fixed null executed_steps != k_fixed")
+
+    # Adaptive with early_exit_eval=False executes ALL k_max steps even when expected halt depth < k_max
+    with torch.no_grad():
+        _, aux_dense = m_adapt(ids, early_exit_eval=False)
+    _check(
+        abs(float(aux_dense["executed_steps"].item()) - float(cfg_adapt.k_max)) < 1e-6,
+        f"early_exit_eval=False must report executed_steps == k_max ({cfg_adapt.k_max}), got {aux_dense['executed_steps'].item()}",
+    )
+    _check(
+        float(aux_dense["mean_steps"].item()) < float(cfg_adapt.k_max),
+        "Expected halt depth should remain distinct from dense executed_steps",
+    )
+
+
+def test_wheel_packages_c_kernel_outside_checkout() -> None:
+    """Build a PEP-517 wheel in a temp copy, unpack it outside the checkout, and verify HoneSRAMKernel()."""
+    repo_root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        src_dir = tmp_path / "src"
+        wheel_dir = tmp_path / "wheelhouse"
+        site_dir = tmp_path / "site"
+        src_dir.mkdir()
+        wheel_dir.mkdir()
+        site_dir.mkdir()
+        for fname in ("pyproject.toml", "README.md"):
+            shutil.copy2(repo_root / fname, src_dir / fname)
+        for dname in ("hone", "benchmarks"):
+            shutil.copytree(
+                repo_root / dname,
+                src_dir / dname,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info"),
+            )
+        build_cmd = (
+            "from setuptools import build_meta\n"
+            f"whl = build_meta.build_wheel({str(wheel_dir)!r})\n"
+            "print(whl)\n"
+        )
+        res_build = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", build_cmd],
+            cwd=str(src_dir),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        _check(res_build.returncode == 0, f"Wheel build failed:\n{res_build.stdout}\n{res_build.stderr}")
+        wheels = list(wheel_dir.glob("hone_engine-*.whl"))
+        _check(len(wheels) == 1, f"Expected 1 built wheel, found {wheels}")
+        with zipfile.ZipFile(wheels[0]) as zf:
+            names = zf.namelist()
+            _check("hone/csrc/hone_sram_lut.c" in names, f"C kernel source missing from wheel: {names}")
+            zf.extractall(site_dir)
+        # Import strictly from the unpacked wheel outside the repo checkout and construct HoneSRAMKernel()
+        probe = (
+            "import importlib.util, sys, numpy as np\n"
+            f"sys.path.insert(0, {str(site_dir)!r})\n"
+            # First test PyTorch-free standalone hone/export_sram.py from the unpacked wheel
+            f"spec = importlib.util.spec_from_file_location('hone_export_sram_wheel', {str(site_dir / 'hone' / 'export_sram.py')!r})\n"
+            "exp_mod = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(exp_mod)\n"
+            "assert 'torch' not in sys.modules, 'standalone export_sram imported torch'\n"
+            "lib_sa = exp_mod.load_c11_sram_lib(force_rebuild=True)\n"
+            "assert 'torch' not in sys.modules, 'load_c11_sram_lib imported torch'\n"
+            "q = np.array([[1, -1, 0, 1, -1, 1, 0, -1]], dtype=np.int8)\n"
+            "p_sa = exp_mod.pack_ternary_5_np(q, lib=lib_sa)\n"
+            # Then test full hone package HoneSRAMKernel
+            "import hone\n"
+            "from hone.quant_sram import HoneSRAMKernel\n"
+            f"assert str(hone.__file__).startswith({str(site_dir)!r}), hone.__file__\n"
+            "k = HoneSRAMKernel(force_rebuild=True)\n"
+            "s = np.array([0.5], dtype=np.float32)\n"
+            "x = np.arange(1, 9, dtype=np.float32)\n"
+            "p_k = k.pack_ternary_5(q)\n"
+            "assert np.array_equal(p_sa, p_k)\n"
+            "y = k.ternary_matvec(p_k, s, x, 8)\n"
+            "ref = (q.astype(np.float32) @ x) * s\n"
+            "assert np.allclose(y, ref, atol=1e-6), (y, ref)\n"
+        )
+        env = dict(os.environ)
+        env["CUDA_VISIBLE_DEVICES"] = ""
+        env.pop("PYTHONPATH", None)
+        res = subprocess.run(
+            [sys.executable, "-I", "-B", "-W", "error", "-c", probe],
+            cwd=str(tmp_path),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        _check(res.returncode == 0, f"Wheel HoneSRAMKernel smoke test failed:\n{res.stdout}\n{res.stderr}")
 
 
 def test_h5_surprise_mdl_objective() -> None:
@@ -576,16 +671,27 @@ def test_h8_woodbury_context_compiler_and_phase2_hooks() -> None:
     y_bf.float().pow(2).mean().backward()
     _check(x_bf.grad is not None and torch.isfinite(x_bf.grad).all().item(), "WoodburyCausalContextLayer BF16 grad failed")
 
-    # H9 Multigrid exact adjointness <R x, y> == <x, P y> and R P = I
-    mg = MultigridHierarchyHook(stride=2)
-    xf = torch.randn(2, 16, 32, dtype=torch.float64)
-    yc = torch.randn(2, 8, 32, dtype=torch.float64)
-    rx, orig_len = mg.restrict(xf)
-    py = mg.prolong(yc, orig_len)
-    adj_err = abs(float((rx * yc).sum().item()) - float((xf * py).sum().item()))
-    _check(adj_err < 1e-12, f"H9 Multigrid adjointness violated: err={adj_err}")
-    rp_err = float((mg.restrict(py)[0] - yc).abs().max().item())
-    _check(rp_err < 1e-12, f"H9 Multigrid isometry R P = I violated: err={rp_err}")
+    # H9 Multigrid exact adjointness <R x, y> == <x, P y> and R P = I for even AND odd/partial lengths
+    for stride in (2, 3, 4):
+        mg = MultigridHierarchyHook(stride=stride)
+        for fine_len in (1, 2, 3, 5, 7, 16):
+            tc = (fine_len + stride - 1) // stride
+            xf = torch.randn(2, fine_len, 16, dtype=torch.float64)
+            yc = torch.randn(2, tc, 16, dtype=torch.float64)
+            rx, orig_len = mg.restrict(xf)
+            _check(orig_len == fine_len and rx.shape == (2, tc, 16), f"H9 shape mismatch stride={stride} T={fine_len}")
+            py = mg.prolong(yc, orig_len)
+            _check(py.shape == xf.shape, f"H9 prolong shape mismatch stride={stride} T={fine_len}")
+            adj_err = abs(float((rx * yc).sum().item()) - float((xf * py).sum().item()))
+            _check(adj_err < 1e-12, f"H9 Multigrid adjointness violated (stride={stride}, T={fine_len}): err={adj_err}")
+            rp_err = float((mg.restrict(py)[0] - yc).abs().max().item())
+            _check(rp_err < 1e-12, f"H9 Multigrid isometry R P = I violated (stride={stride}, T={fine_len}): err={rp_err}")
+    # Explicit reviewer regression case: fine length 3, stride 2, R(P([1, 2])) == [1, 2]
+    mg2 = MultigridHierarchyHook(stride=2)
+    y_odd = torch.tensor([[[1.0], [2.0]]], dtype=torch.float64)
+    p_odd = mg2.prolong(y_odd, orig_len=3)
+    rp_odd, _ = mg2.restrict(p_odd)
+    _check(float((rp_odd - y_odd).abs().max().item()) < 1e-12, f"H9 odd-length R(P([1,2])) != [1,2]: {rp_odd}")
 
     # H10 DataGaugeQuotient exact sign & positive/negative scale invariance pi_G(c * x) == pi_G(x)
     dgq = DataGaugeQuotientTransform(eps=1e-12)
@@ -626,11 +732,54 @@ def test_h14a_contractive_steelman() -> None:
     _check(float(r_norms[..., -1].mean().item()) < float(r_norms[..., 0].mean().item()),
            "H14a-Contractive residual norms did not decay across steps")
 
-    # Verify spectral norm bound holds on bounded linear layer
+    # Verify exact singular-value spectral norm bound holds strictly on bounded linear layer
     lin = model.core.blocks[0].attn.wo
     w_eff = lin._apply_spectral_bound(lin._quantized_weight_and_codes()[0]).detach().float()
     s_max = float(torch.linalg.svdvals(w_eff)[0].item())
-    _check(s_max <= cfg.contractive_spec_bound + 0.15, f"Spectral bound violated: sigma={s_max}")
+    _check(s_max <= cfg.contractive_spec_bound + 1e-5, f"Spectral bound violated: sigma={s_max}")
+
+    # Adversarial exact spectral-cap checks: spike, rotated nonnormal, degenerate identity, and zero matrix
+    cap = 1.25
+    adv_lin = GaugeQuantLinear(16, 16, gauge_mode="euclidean", quant_mode="none", spectral_bound=cap)
+    q_orth, _ = torch.linalg.qr(torch.randn(16, 16))
+    nonnormal = q_orth @ torch.triu(torch.full((16, 16), 0.75)) @ q_orth.t()
+    spike = torch.diag(torch.tensor([0.1] * 15 + [15.0]))
+    degen = 5.0 * torch.eye(16)
+    zeros = torch.zeros(16, 16)
+    for label, mat in (("spike", spike), ("nonnormal", nonnormal), ("degenerate", degen), ("zeros", zeros)):
+        with torch.no_grad():
+            adv_lin.weight.copy_(mat)
+        for train_mode in (False, True):
+            adv_lin.train(train_mode)
+            w_cap = adv_lin._apply_spectral_bound(adv_lin.effective_weight())
+            sv = float(torch.linalg.svdvals(w_cap.detach().float())[0].item())
+            _check(sv <= cap + 1e-5, f"Exact spectral cap violated on {label} (train={train_mode}): sigma={sv}")
+            if train_mode:
+                adv_lin.zero_grad(set_to_none=True)
+                y_adv = adv_lin(torch.randn(2, 16))
+                y_adv.pow(2).mean().backward()
+                _check(
+                    adv_lin.weight.grad is not None and torch.isfinite(adv_lin.weight.grad).all().item(),
+                    f"Non-finite gradient under exact spectral cap for {label}",
+                )
+
+    # Verify JVP/VJP J^T J operator 2-norm estimator recovers true ||J||_2 on nonnormal matrices
+    from benchmarks.run_phase1_h14a import estimate_contractive_diagnostics, estimate_jacobian_operator_2norm
+
+    a_2d = torch.tensor([[0.0, 2.12], [0.14, 0.0]], dtype=torch.float32)
+    est_2d = estimate_jacobian_operator_2norm(lambda z: a_2d @ z, torch.zeros(2), power_iters=15, seed=7)
+    _check(abs(est_2d - 2.12) < 1e-4, f"2D nonnormal operator 2-norm wrong: got {est_2d}, expected 2.12")
+
+    q2, _ = torch.linalg.qr(torch.tensor([[1.0, 2.0], [-2.0, 1.0]], dtype=torch.float32))
+    b_2d = q2 @ torch.tensor([[0.55, 1.9], [0.0, 0.55]], dtype=torch.float32) @ q2.t()
+    true_b = float(torch.linalg.svdvals(b_2d)[0].item())
+    est_b = estimate_jacobian_operator_2norm(lambda z: b_2d @ z, torch.zeros(2), power_iters=20, seed=11)
+    _check(abs(est_b - true_b) < 1e-3, f"Rotated nonnormal operator 2-norm wrong: got {est_b}, expected {true_b}")
+
+    # Verify JVP/VJP diagnostic executes cleanly on HoneModel._apply_contractive_step
+    diag = estimate_contractive_diagnostics(model, [(x, y)], use_amp=False, power_iters=8)
+    op2 = float(diag["jacobian_operator_2norm_est"])
+    _check(math.isfinite(op2) and op2 > 0.0, f"Invalid model Jacobian operator 2-norm estimate: {op2}")
 
     # Eval early-exit check
     model.eval()
@@ -638,6 +787,7 @@ def test_h14a_contractive_steelman() -> None:
         logits_ee, aux_ee = model(x, early_exit_eval=True)
     _check(torch.isfinite(logits_ee).all().item(), "H14a-Contractive eval early-exit non-finite")
     _check(1.0 <= float(aux_ee["mean_steps"].item()) <= float(cfg.k_max), "H14a-Contractive eval steps out of range")
+    _check(1.0 <= float(aux_ee["executed_steps"].item()) <= float(cfg.k_max), "H14a-Contractive eval executed_steps out of range")
 
 
 def test_scale2_braided_accounting_and_long_range_gen() -> None:
@@ -755,6 +905,76 @@ def test_sram_export_c11_parity_and_hotswap() -> None:
         reload_err = float(np.max(np.abs(r_logits[0].numpy() - ref["ref_logits_int8emb"])))
         _check(reload_err < 1e-4, f"Reloaded .hsram PyTorch parity error too high: {reload_err}")
 
+        # Verify heterogeneous early-exit depth parity (earlier tokens halt at step 1, later tokens
+        # run deeper and must see exact backfilled KV cache + Woodbury history across multiple blocks).
+        for use_router in (True, False):
+            torch.manual_seed(91 if use_router else 92)
+            cfg_ee = make_scale0_cpu_config(
+                n_core_layers=2,
+                k_max=4,
+                quant_mode="ternary",
+                memory_heads=2,
+                quantize_memory_values=True,
+                use_woodbury_context=True,
+                use_butterfly_step_mixer=True,
+                use_hierarchical_routing=use_router,
+                delta_sparse_mode=True,
+                use_proximal_projection=True,
+                proximal_constraint="typed_sphere",
+                proximal_groups=4,
+            )
+            m_ee = HoneModel(cfg_ee).eval()
+            ee_ids = torch.tensor([[3, 17, 5, 29, 11]], dtype=torch.long)
+            # Run 1 step to find a separating hyperplane so tokens 0 & 2 halt at step 1 while
+            # tokens 1, 3, 4 proceed to deeper steps (forcing multi-step KV & Woodbury backfill).
+            with torch.no_grad():
+                x0_ee = m_ee.in_norm(m_ee.tok_emb(ee_ids)) if cfg_ee.use_sphere_norm else m_ee.tok_emb(ee_ids)
+                cos_ee, sin_ee = m_ee.core.rope.get_cos_sin(ee_ids.shape[1], device=x0_ee.device, dtype=x0_ee.dtype)
+                h1_ee, _ = m_ee.core._apply_step(x0_ee, 0, cos_ee, sin_ee)
+                hn1_ee = m_ee.core.halt_norm(h1_ee)[0]  # [T, d]
+                sep = hn1_ee[0] - hn1_ee[1]
+                sep = sep / sep.norm().clamp_min(1e-6)
+                m_ee.core.halt_proj.weight.copy_((sep * 30.0).unsqueeze(0))
+                m_ee.core.halt_res_coeff.zero_()
+                mid = float(0.5 * (torch.dot(sep, hn1_ee[0]) + torch.dot(sep, hn1_ee[1])).item()) * 30.0
+                m_ee.core.halt_step_bias.fill_(-mid)
+                # Ensure token 1 does not halt on steps 1 or 2 either
+                m_ee.core.halt_step_bias[1] = -mid - 8.0
+                m_ee.core.halt_step_bias[2] = -mid - 8.0
+
+            with tempfile.TemporaryDirectory() as ee_tmp:
+                ee_stage = Path(ee_tmp)
+                export_hone_sram_package(m_ee, ee_stage, ee_ids)
+                rt_ee = HoneCpuSramRuntime(ee_stage)
+                reloaded_ee, _ = load_hone_sram_into_model(ee_stage, device="cpu")
+                with torch.no_grad():
+                    pt_ee_logits, _ = reloaded_ee(ee_ids, early_exit_eval=True)
+
+                st_ee = rt_ee.init_decode_state(max_len=16)
+                c11_logits_list = []
+                steps_list = []
+                backfill_total = 0
+                for tok in ee_ids[0].tolist():
+                    lg_tok, info_tok = rt_ee.decode_token(int(tok), st_ee, early_exit=True, compute_logits=True)
+                    _check(lg_tok is not None, "Expected non-None logits in early-exit parity test")
+                    c11_logits_list.append(lg_tok)
+                    steps_list.append(int(info_tok["steps_used"]))
+                    backfill_total += int(info_tok.get("backfilled_steps", 0.0))
+                c11_ee_logits = np.stack(c11_logits_list, axis=0)
+                _check(
+                    steps_list[0] == 1 and max(steps_list[1:]) == cfg_ee.k_max,
+                    f"Expected heterogeneous exit depths (tok0=1, later=4), got {steps_list}",
+                )
+                _check(
+                    backfill_total > 0,
+                    f"Expected lazy KV/Woodbury history backfill > 0, got {backfill_total}",
+                )
+                ee_parity_err = float(np.max(np.abs(c11_ee_logits - pt_ee_logits[0].numpy())))
+                _check(
+                    ee_parity_err < 1e-4,
+                    f"Heterogeneous early-exit C11 vs PyTorch parity drift (router={use_router}): max_err={ee_parity_err:.6e}",
+                )
+
         # 1-byte corrupt-zlib tamper AND valid-recompressed payload SHA-256 tamper MUST be rejected
         bad = bytearray(patch_bytes)
         bad[-1] ^= 0xFF
@@ -787,6 +1007,7 @@ def main() -> None:
         ("H3_H4_adaptive_vs_fixed_depth", test_h3_h4_adaptive_vs_fixed_depth),
         ("H5_surprise_mdl_objective", test_h5_surprise_mdl_objective),
         ("H6_quant_and_c11_sram_parity", test_h6_quant_and_c11_sram_parity),
+        ("Wheel_c11_sram_packaging", test_wheel_packages_c_kernel_outside_checkout),
         ("H7_wishart_orthogonality_and_controls", test_h7_wishart_orthogonality_and_controls),
         ("H11_butterfly_exact_orthogonality", test_h11_butterfly_exact_orthogonality),
         ("H12_delta_sparse_and_H13_proximal", test_h12_delta_sparse_and_h13_proximal_projection),

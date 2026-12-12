@@ -7,7 +7,7 @@ Implements:
     Supports matched un-gauged Euclidean quantization null (gauge_mode="euclidean",
     use_wishart_quant=False) for direct controlled ablation.
 - HoneSRAMKernel:
-    JIT-compiles csrc/hone_sram_lut.c via `gcc -O3 -march=native -shared -fPIC -std=c11`
+    JIT-compiles packaged hone/csrc/hone_sram_lut.c via `gcc -O3 -march=native -shared -fPIC -std=c11`
     into a temporary cache directory (no .so committed to git) and exposes exact C11
     1.60-bpw ternary LUT, 2.00-bpw spherical Q2 LUT, 4.00-bpw Q4, BF16, and FP32 matvecs.
 """
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+from importlib import resources as importlib_resources
 import os
 import subprocess
 import tempfile
@@ -198,12 +199,6 @@ class GaugeQuantLinear(GaugeSphereLinear):
         self.register_buffer("act_sq_ema", torch.ones(in_features, dtype=torch.float32))
         self.register_buffer("cb_q2", torch.tensor(CODEBOOK_Q2, dtype=torch.float32), persistent=False)
         self.register_buffer("cb_q4", torch.tensor(CODEBOOK_Q4, dtype=torch.float32), persistent=False)
-        if self.spectral_bound > 0.0:
-            u_init = torch.randn(out_features, dtype=torch.float32)
-            u_init = u_init / u_init.norm().clamp_min(1e-8)
-            self.register_buffer("sn_u", u_init, persistent=False)
-        else:
-            self.register_buffer("sn_u", None, persistent=False)
         self._defer_ema_update: bool = False
         self._pending_x2_sum: Optional[torch.Tensor] = None
         self._pending_x2_count: int = 0
@@ -276,20 +271,20 @@ class GaugeQuantLinear(GaugeSphereLinear):
             return out
 
     def _apply_spectral_bound(self, w_eff: torch.Tensor) -> torch.Tensor:
-        """1-step power-iteration spectral-norm upper bound ||W||_2 <= spectral_bound."""
-        if self.spectral_bound <= 0.0 or self.sn_u is None:
+        """Exact largest-singular-value cap guaranteeing ||W||_2 <= spectral_bound."""
+        if self.spectral_bound <= 0.0:
             return w_eff
         wf = w_eff.float()
         with torch.no_grad():
-            u = self.sn_u.to(device=wf.device, dtype=torch.float32)
-            v = torch.mv(wf.t(), u)
-            v = v / v.norm().clamp_min(1e-8)
-            u_new = torch.mv(wf, v)
-            u_new = u_new / u_new.norm().clamp_min(1e-8)
-            if self.training:
-                self.sn_u.copy_(u_new)
-        sigma = torch.dot(u_new, torch.mv(wf, v)).abs()
-        scale = torch.clamp(sigma / self.spectral_bound, min=1.0)
+            u_mat, s_vals, vh_mat = torch.linalg.svd(wf.detach(), full_matrices=False)
+            s_exact = s_vals[0]
+            u1 = u_mat[:, 0]
+            v1 = vh_mat[0, :]
+        sigma_rayleigh = torch.dot(u1, torch.mv(wf, v1)).abs()
+        # Forward value uses the exact largest singular value s_exact while preserving
+        # the exact operator-norm subgradient u1 v1^T (finite even for zero or degenerate spectra).
+        sigma = sigma_rayleigh + (s_exact - sigma_rayleigh).detach()
+        scale = torch.clamp(sigma / float(self.spectral_bound), min=1.0)
         return (wf / scale).to(w_eff.dtype)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -313,44 +308,61 @@ _C_LIB_CACHE: Optional[ctypes.CDLL] = None
 
 
 def _c_source_path() -> Path:
-    return Path(__file__).resolve().parent.parent / "csrc" / "hone_sram_lut.c"
+    return Path(__file__).resolve().parent / "csrc" / "hone_sram_lut.c"
+
+
+def _read_c_source_bytes() -> bytes:
+    """Read the packaged C11 SRAM kernel source from the installed `hone` package."""
+    try:
+        res = importlib_resources.files("hone").joinpath("csrc", "hone_sram_lut.c")
+        return res.read_bytes()
+    except (FileNotFoundError, ModuleNotFoundError, TypeError):
+        src = _c_source_path()
+        if not src.exists():
+            raise FileNotFoundError(f"Packaged C11 SRAM kernel source missing: {src}")
+        return src.read_bytes()
 
 
 def load_sram_c_lib(force_rebuild: bool = False) -> ctypes.CDLL:
-    """JIT-compile and load csrc/hone_sram_lut.c into a temp cache (~50 ms)."""
+    """JIT-compile and load packaged hone/csrc/hone_sram_lut.c into a temp cache (~50 ms)."""
     global _C_LIB_CACHE
     if _C_LIB_CACHE is not None and not force_rebuild:
         return _C_LIB_CACHE
 
-    src = _c_source_path()
-    if not src.exists():
-        raise FileNotFoundError(f"C11 SRAM kernel source missing: {src}")
-
-    src_bytes = src.read_bytes()
+    src_bytes = _read_c_source_bytes()
     src_hash = hashlib.sha256(src_bytes).hexdigest()[:16]
     cache_dir = Path(tempfile.gettempdir()) / "hone_c11_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     so_path = cache_dir / f"libhone_sram_{src_hash}.so"
 
     if force_rebuild or not so_path.exists():
+        # Materialize the packaged source into cache_dir so builds work from unpacked or zipped wheels.
+        staged_src = cache_dir / f"hone_sram_lut_{src_hash}_{os.getpid()}.c"
+        staged_src.write_bytes(src_bytes)
         tmp_so = cache_dir / f"libhone_sram_{src_hash}_{os.getpid()}.so"
-        cmd = [
-            "gcc", "-O3", "-march=native", "-shared", "-fPIC", "-std=c11",
-            "-Wall", "-Wextra", "-Werror",
-            str(src), "-o", str(tmp_so), "-lm",
-        ]
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if res.returncode != 0:
-            # Fallback without -march=native on heterogeneous/restricted builders
-            cmd_fb = [
-                "gcc", "-O3", "-shared", "-fPIC", "-std=c11",
-                "-Wall", "-Wextra",
-                str(src), "-o", str(tmp_so), "-lm",
+        try:
+            cmd = [
+                "gcc", "-O3", "-march=native", "-shared", "-fPIC", "-std=c11",
+                "-Wall", "-Wextra", "-Werror",
+                str(staged_src), "-o", str(tmp_so), "-lm",
             ]
-            res2 = subprocess.run(cmd_fb, capture_output=True, text=True, check=False)
-            if res2.returncode != 0:
-                raise RuntimeError(f"C11 compilation failed:\n{res.stderr}\n{res2.stderr}")
-        os.replace(tmp_so, so_path)
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                # Fallback without -march=native on heterogeneous/restricted builders
+                cmd_fb = [
+                    "gcc", "-O3", "-shared", "-fPIC", "-std=c11",
+                    "-Wall", "-Wextra",
+                    str(staged_src), "-o", str(tmp_so), "-lm",
+                ]
+                res2 = subprocess.run(cmd_fb, capture_output=True, text=True, check=False)
+                if res2.returncode != 0:
+                    raise RuntimeError(f"C11 compilation failed:\n{res.stderr}\n{res2.stderr}")
+            os.replace(tmp_so, so_path)
+        finally:
+            try:
+                staged_src.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     lib = ctypes.CDLL(str(so_path))
     _configure_ctypes_signatures(lib)
