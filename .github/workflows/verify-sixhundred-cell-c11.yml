@@ -1,0 +1,55 @@
+name: Verify 600-Cell+8 C11 Kernel
+
+on:
+  push:
+    paths:
+      - 'kernels/sixhundred_cell_c11/**'
+      - '.github/workflows/verify-sixhundred-cell-c11.yml'
+  pull_request:
+    paths:
+      - 'kernels/sixhundred_cell_c11/**'
+      - '.github/workflows/verify-sixhundred-cell-c11.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-sixhundred-cell-c11:
+    name: C11 ASan+UBSan, 5-Seed 0-ULP Oracle, 18-Mutant Suite & 3-Mode Determinism
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python and NumPy
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install NumPy
+        run: python3 -m pip install --upgrade pip numpy
+
+      - name: Check zero bare assert statements
+        run: |
+          set -euo pipefail
+          python3 -I -B -c '
+          import ast, pathlib, sys
+          for p in sorted(pathlib.Path("kernels/sixhundred_cell_c11").glob("*.py")):
+              tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+              if any(isinstance(n, ast.Assert) for n in ast.walk(tree)):
+                  sys.exit(f"Bare assert found in {p}")
+          print("Zero bare asserts verified.")
+          '
+
+      - name: Run 3-mode isolated verification and byte-identical stdout check
+        env:
+          CUDA_VISIBLE_DEVICES: ""
+        run: |
+          set -euo pipefail
+          python3 -I -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py > /tmp/shc_m1.json
+          python3 -I -O -B kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py > /tmp/shc_m2.json
+          python3 -I -B -W error kernels/sixhundred_cell_c11/verify_and_bench_sixhundred_cell.py > /tmp/shc_m3.json
+          cmp -s /tmp/shc_m1.json /tmp/shc_m2.json
+          cmp -s /tmp/shc_m1.json /tmp/shc_m3.json
+          echo "Byte-identical 3-mode verification passed:"
+          sha256sum /tmp/shc_m1.json
