@@ -1,0 +1,26 @@
+{
+  "torch": "2.15.0+cu132",
+  "backend": "inductor",
+  "seed": 17,
+  "exact_replay": true,
+  "checks": {
+    "A": {
+      "depth": 4,
+      "graphs": 1,
+      "breaks": 0,
+      "max_abs": 0.0
+    },
+    "B": {
+      "depth": 4,
+      "graphs": 1,
+      "breaks": 0,
+      "max_abs": 2.384185791015625e-07
+    },
+    "C": {
+      "depth": 9,
+      "graphs": 1,
+      "breaks": 0,
+      "max_abs": 0.0
+    }
+  }
+}
