@@ -1,0 +1,38 @@
+name: Hone-X
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        torch: ['2.8.0', '2.11.0', '2.15.0']
+    env:
+      OMP_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install torch==${{ matrix.torch }} --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[test]'
+      - name: Check packed decoding and training
+        run: |
+          make all build/speed build/dyck
+          python -m pytest -q
+          python -I -B -W error studies/verify.py
+      - name: Check portable decoding with undefined behaviour sanitiser
+        run: |
+          make -B build/decode NATIVE= CFLAGS='-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all'
+          python -m pytest -q tests/test_packed.py

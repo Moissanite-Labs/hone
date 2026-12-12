@@ -2,6 +2,8 @@
 
 **An iterative, gauge-canonical, quotient-manifold statistical refinement engine for compact local-device intelligence.**
 
+[Hone-X v3](docs/honex.md) trains four-level hidden projections with an INT8 readout. Nine bytes could erase the original route's entire history. The [24-byte route](studies/persistence.md) keeps five prefix bytes through any suffix. The [byte-budget study](studies/README.md) covers the original checkpoints. See [training and generation](docs/training.md) for both versions.
+
 ---
 
 ## Why This Exists (The 2040 Lens)
