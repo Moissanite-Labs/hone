@@ -222,13 +222,24 @@
   }
 
   /* ---------- lens explorer ---------- */
-  var cards = $$(".card"), bPast = $("#lens-past"), bFut = $("#lens-future");
+  var lensEl = $("#lens"), cards = $$(".card"), bPast = $("#lens-past"), bFut = $("#lens-future");
+  var flipTimers = [];
+  function clearFlipTimers() {
+    flipTimers.forEach(function (id) { clearTimeout(id); });
+    flipTimers = [];
+  }
   function syncCard(c) {
     var f = c.classList.contains("flipped");
     var showing = $(f ? ".future" : ".past", c), hidden = $(f ? ".past" : ".future", c);
-    showing.removeAttribute("aria-hidden"); hidden.setAttribute("aria-hidden", "true");
+    var focusedInHidden = !!(d.activeElement && hidden.contains(d.activeElement));
+    showing.removeAttribute("aria-hidden");
     $$("a,button", showing).forEach(function (n) { n.removeAttribute("tabindex"); });
+    if (focusedInHidden) {
+      var target = $(".flip", showing) || $("a,button", showing);
+      if (target) target.focus({ preventScroll: true });
+    }
     $$("a,button", hidden).forEach(function (n) { n.setAttribute("tabindex", "-1"); });
+    hidden.setAttribute("aria-hidden", "true");
   }
   function syncSeg() {
     var n = cards.filter(function (c) { return c.classList.contains("flipped"); }).length;
@@ -236,9 +247,12 @@
     bFut.setAttribute("aria-pressed", n === cards.length ? "true" : "false");
   }
   function setAll(fut) {
+    clearFlipTimers();
     cards.forEach(function (c, k) {
       var go = function () { c.classList.toggle("flipped", fut); syncCard(c); };
-      if (motionOn()) setTimeout(go, k * 70); else go();
+      var hasFocus = !!(d.activeElement && c.contains(d.activeElement));
+      if (motionOn() && !hasFocus) flipTimers.push(setTimeout(go, k * 70));
+      else go();
     });
     bPast.setAttribute("aria-pressed", fut ? "false" : "true");
     bFut.setAttribute("aria-pressed", fut ? "true" : "false");
@@ -248,19 +262,23 @@
     $$(".flip", c).forEach(function (b) {
       b.addEventListener("click", function (e) {
         e.stopPropagation();
+        clearFlipTimers();
         c.classList.toggle("flipped"); syncCard(c); syncSeg();
-        var target = $((c.classList.contains("flipped") ? ".future" : ".past") + " .flip", c);
-        if (target) setTimeout(function () { target.focus({ preventScroll: true }); }, 30);
       });
     });
   });
   if (bPast) { bPast.addEventListener("click", function () { setAll(false); }); bFut.addEventListener("click", function () { setAll(true); }); }
-  d.addEventListener("keydown", function (e) {
-    if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey && !/input|textarea|select/i.test(e.target.tagName)) {
-      var lens = $("#lens").getBoundingClientRect();
-      if (lens.top < innerHeight && lens.bottom > 0) setAll(bFut.getAttribute("aria-pressed") !== "true");
-    }
-  });
+  if (lensEl) {
+    lensEl.addEventListener("keydown", function (e) {
+      if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        var active = d.activeElement;
+        if (!active || /input|textarea|select/i.test(active.tagName) || active.isContentEditable) return;
+        if (!active.closest || !active.closest("#lens-past, #lens-future, .card")) return;
+        e.preventDefault();
+        setAll(bFut.getAttribute("aria-pressed") !== "true");
+      }
+    });
+  }
 
   /* ---------- meta-pattern loop: Part 1 against Part 2 ---------- */
   var STAGES = [
