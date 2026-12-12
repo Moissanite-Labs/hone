@@ -9,5 +9,6 @@ import HoneCore.GaugeInvariance
 import HoneCore.ContractiveRefinement
 import HoneCore.WishartPullback
 import HoneCore.SphericalQuantization
+import HoneCore.SphereCoveringS3
 import HoneCore.Layer2Operators
 import HoneCore.BedrockHorizon

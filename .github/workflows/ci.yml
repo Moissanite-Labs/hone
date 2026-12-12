@@ -46,16 +46,21 @@ jobs:
           lean --version
           LEAN_NUM_THREADS=1 lake build
 
-      - name: Verify 103/103 theorems depend on literally [] axioms
+      - name: Verify all listed HoneCore theorems depend on literally [] axioms
         working-directory: lean
         run: |
           set -euo pipefail
+          EXPECTED="$(grep -c '^#print axioms HoneCore\.' VerifyAxioms.lean)"
+          if [ "$EXPECTED" -lt 116 ]; then
+            echo "ERROR: Expected at least 116 audited theorems in VerifyAxioms.lean, found ${EXPECTED}" >&2
+            exit 1
+          fi
           OUT="$(LEAN_NUM_THREADS=1 lake env lean VerifyAxioms.lean)"
           echo "$OUT"
           TOTAL="$(printf '%s\n' "$OUT" | grep -c "^'HoneCore\." || true)"
           CLEAN="$(printf '%s\n' "$OUT" | grep -c "does not depend on any axioms$" || true)"
-          if [ "$TOTAL" -ne 103 ] || [ "$CLEAN" -ne 103 ]; then
-            echo "ERROR: Expected 103/103 literal-[]-axiom theorems, got ${CLEAN}/${TOTAL}" >&2
+          if [ "$TOTAL" -ne "$EXPECTED" ] || [ "$CLEAN" -ne "$EXPECTED" ]; then
+            echo "ERROR: Expected ${EXPECTED}/${EXPECTED} literal-[]-axiom theorems, got ${CLEAN}/${TOTAL}" >&2
             exit 1
           fi
           echo "PASS: ${CLEAN}/${TOTAL} HoneCore theorems verified with literally [] axioms."
