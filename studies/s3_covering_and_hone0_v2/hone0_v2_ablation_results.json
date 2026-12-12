@@ -1,0 +1,123 @@
+{
+  "arms": {
+    "1_dense_bf16_matched_baseline": {
+      "core_and_mem_bytes": 376832,
+      "mean_val_ce": 2.54058,
+      "mean_val_ppl": 12.6887,
+      "per_seed_ppl": {
+        "137": 12.8402,
+        "2026": 12.3913,
+        "42": 12.8347
+      },
+      "std_val_ppl": 0.2103
+    },
+    "2_hone0_current_1p67bpw": {
+      "core_and_mem_bytes": 37888,
+      "mean_val_ce": 2.82496,
+      "mean_val_ppl": 16.8603,
+      "per_seed_ppl": {
+        "137": 16.815,
+        "2026": 16.8855,
+        "42": 16.8804
+      },
+      "std_val_ppl": 0.0321
+    },
+    "3_hone0_plus_M1_out_gain": {
+      "core_and_mem_bytes": 38144,
+      "mean_val_ce": 2.60351,
+      "mean_val_ppl": 13.512,
+      "per_seed_ppl": {
+        "137": 13.3138,
+        "2026": 13.6893,
+        "42": 13.5328
+      },
+      "std_val_ppl": 0.154
+    },
+    "4_hone0_plus_M1_M2_proper_ce": {
+      "core_and_mem_bytes": 38144,
+      "mean_val_ce": 2.59345,
+      "mean_val_ppl": 13.377,
+      "per_seed_ppl": {
+        "137": 13.161,
+        "2026": 13.6013,
+        "42": 13.3688
+      },
+      "std_val_ppl": 0.1799
+    },
+    "5_hone0_v2_2bpw_core_fullmem": {
+      "core_and_mem_bytes": 41984,
+      "mean_val_ce": 2.57148,
+      "mean_val_ppl": 13.0857,
+      "per_seed_ppl": {
+        "137": 13.1202,
+        "2026": 12.9387,
+        "42": 13.1982
+      },
+      "std_val_ppl": 0.1087
+    },
+    "6_hone0_v2_isobyte_reallocated": {
+      "core_and_mem_bytes": 33792,
+      "mean_val_ce": 2.57154,
+      "mean_val_ppl": 13.0862,
+      "per_seed_ppl": {
+        "137": 13.0553,
+        "2026": 13.008,
+        "42": 13.1952
+      },
+      "std_val_ppl": 0.0794
+    }
+  },
+  "certificate_sha256": "9e99fec94cd905930bc7acb9b4f6a28b5e4cf9a4253f1096b8d72ebff3c6c8fd",
+  "corpus": {
+    "seq_len": 32,
+    "train_tokens": 70340,
+    "train_windows": 4395,
+    "val_tokens": 12921,
+    "val_windows": 403,
+    "vocab_size": 512
+  },
+  "gap_diagnosis_and_closure": {
+    "hone0_v2_full2bpw_gap_closure_pct": 90.48,
+    "hone0_v2_isobyte_gap_closure_pct": 90.47,
+    "hone0_v2_isobyte_vs_hone0_byte_delta": -4096,
+    "hone0_vs_dense_bf16_ppl_inflation_pct": 32.88
+  },
+  "h5_improper_scoring_theorem": {
+    "h5_alpha1_tilted_ce_nats": 2.670499,
+    "h5_alpha1_tilted_ppl": 14.4472,
+    "irreducible_kl_bias_nats": 0.015309,
+    "irreducible_ppl_inflation_pct": 1.54,
+    "suite_b_single_target_weight": 1.0,
+    "true_entropy_ce_nats": 2.65519,
+    "true_oracle_ppl": 14.2277
+  },
+  "preregistered_scale2_falsification_spec": {
+    "arms": {
+      "control_dense_bf16": "12-layer BaselineTransformer (258.5 MiB BF16, tuned cosine LR & weight decay)",
+      "null_hone0_current": "Hone-0 Scale-2 ternary (24,978,368 B = 23.821 MiB core, alpha=1.0, locked out_norm)",
+      "remedy_A_hone0_v2_isobyte_l3": "S=180 (M=32,400 ternary memory slots) + 2.00-bpw 600-cell+8 shape-gain on all 61,997,056 core+Woodbury weights + learnable per-channel out_norm gain + proper CE (alpha=0.0 on LM) + tangent-scale STE + centered post-RoPE k_bias = 21,966,976 B (20.949 MiB < 23.821 MiB < 24 MiB L3)",
+      "remedy_B_hone0_v2_full_2bpw": "Full M=65,536 memory + 2.00-bpw 600-cell+8 / E8-Ball-65536 across all 122,159,104 weights (unpadded 31,018,752 B = 29.582 MiB core; 35,485,584 B = 33.842 MiB w/ 4-bit emb)"
+    },
+    "batch_tokens_per_step": 65536,
+    "evaluation_corpora": [
+      "WikiText-103-raw-v1-validation",
+      "FineWeb-Edu-heldout-validation"
+    ],
+    "kill_gate": "FALSIFIED if 3-seed mean held-out perplexity gap closure (PPL_Hone0 - PPL_Hone0_v2_isobyte) / (PPL_Hone0 - PPL_BF16) < 40.0% on either WikiText-103 or FineWeb-Edu, OR if Suite-B exact-sequence reasoning accuracy regresses > 1.0 percentage point.",
+    "seeds": [
+      42,
+      137,
+      2026
+    ],
+    "steps_per_seed": 1800,
+    "target_scale": "Scale-2 (~131M total params, d_model=1024, 6 shared blocks x k_target=2.0)",
+    "tokens_per_seed": 117964800
+  },
+  "seeds": [
+    42,
+    137,
+    2026
+  ],
+  "status": "PASS",
+  "steps_per_seed": 160
+}
