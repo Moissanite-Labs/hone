@@ -41,13 +41,14 @@ static inline void gt_write(gt_slots *s, uint8_t b, uint8_t *hx03_mask) {
 
 /* Return floor(lexicographic rank / 2) for permutations of 4, 8 or 12
  * points. Each adjacent pair shares the first n-2 images and contains
- * exactly one even permutation. The final Lehmer digit is redundant. */
-static inline uint32_t gt_rank(const uint8_t *p, unsigned n) {
+ * exactly one even permutation. The final Lehmer digit is redundant.
+ * Read the product directly, treating a null right factor as identity. */
+static inline uint32_t gt_compose_rank(const uint8_t *p, const uint8_t *q, unsigned n) {
     uint32_t rank = 0;
     unsigned remaining = (1u << n) - 1;
     for (unsigned i = 0; i < n - 2; ++i) {
-        unsigned bit = 1u << p[i];
-        /* Count the unused images below p[i] with a 16-bit popcount. */
+        unsigned bit = 1u << p[q ? q[i] : i];
+        /* Count the unused smaller images with a 16-bit popcount. */
         unsigned count = remaining & (bit - 1);
         count -= (count >> 1) & 0x5555u;
         count = (count & 0x3333u) + ((count >> 2) & 0x3333u);
@@ -56,6 +57,10 @@ static inline uint32_t gt_rank(const uint8_t *p, unsigned n) {
         remaining ^= bit;
     }
     return rank;
+}
+
+static inline uint32_t gt_rank(const uint8_t *p, unsigned n) {
+    return gt_compose_rank(p, NULL, n);
 }
 
 /* Decode the even representative. Requires n in {4,8,12} and rank < n!/2. */
@@ -75,12 +80,6 @@ static inline void gt_unrank(uint32_t rank, unsigned n, uint8_t *p) {
     }
     p[n - 2] = available[parity & 1u];
     p[n - 1] = available[1u - (parity & 1u)];
-}
-
-static inline uint32_t gt_compose_rank(const uint8_t *p, const uint8_t *q, unsigned n) {
-    uint8_t result[12];
-    for (unsigned i = 0; i < n; ++i) result[i] = p[q[i]];
-    return gt_rank(result, n);
 }
 
 /* The positions holding values 0..3 form one of 70 four-subsets.

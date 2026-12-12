@@ -1,7 +1,7 @@
 # What can a two-byte group register remember?
 
 The **26-byte A8 stream** separated every one of the 32,640 distinct two-byte
-swaps and every one-byte substitution. The streaming step took **3.76 ns/byte
+swaps and every one-byte substitution. The streaming step took **4.13 ns/byte
 at p95** on the measured CPU. Yet the hex words `0d05` and `0a07` already
 collide. Both findings concern the same generator table.
 
@@ -26,14 +26,14 @@ columns are measured on complete byte updates, including the slot writes.
 
 | Register | Bytes | Swaps / 32,640 | Substitutions / 32,640 | Median ns/B | p95 ns/B |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| HX03 | 24 | 32,640 | 32,640 | 2.60 | 2.85 |
-| HX04 sum | 24 | 32,640 | 0 | 3.08 | 3.39 |
-| XOR8 | 24 | 32,640 | 0 | 3.09 | 3.42 |
-| CRC16 | 26 | 0 | 0 | 3.30 | 3.64 |
-| FNV16 | 26 | 1 | 0 | 3.07 | 3.52 |
-| PSL(2,7) | 24 | 688 | 89 | 2.25 | 2.55 |
-| **A8** | **26** | **0** | **0** | **3.36** | **3.76** |
-| A12 | 28 | 0 | 0 | 102.63 | 107.72 |
+| HX03 | 24 | 32,640 | 32,640 | 2.95 | 3.17 |
+| HX04 sum | 24 | 32,640 | 0 | 3.70 | 4.20 |
+| XOR8 | 24 | 32,640 | 0 | 3.81 | 4.14 |
+| CRC16 | 26 | 0 | 0 | 4.17 | 4.56 |
+| FNV16 | 26 | 1 | 0 | 3.86 | 4.12 |
+| PSL(2,7) | 24 | 688 | 89 | 2.57 | 2.82 |
+| **A8** | **26** | **0** | **0** | **3.77** | **4.13** |
+| A12 | 28 | 0 | 0 | 114.33 | 120.98 |
 
 * **S3** XORs a nonzero byte and its own polynomial remainder into the
   middle of a stream. Linearity cancels the change for each matching
