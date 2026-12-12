@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hone-x"
+version = "0.1.0"
+description = "Hone-X byte language modelling and quantisation"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.5", "numpy>=1.24", "safetensors>=0.5"]
+
+[project.optional-dependencies]
+telemetry = ["nvidia-ml-py>=12"]
+test = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["honex*"]

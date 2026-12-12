@@ -35,3 +35,12 @@ build/
 *.pem
 *.key
 .DS_Store
+
+# Local training runs and checkpoints
+runs/
+*.pt.tmp
+*.safetensors.tmp
+*.bytes
+*.hx
+*.f32
+.ruff_cache/
