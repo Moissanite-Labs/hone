@@ -19,7 +19,9 @@ static int gain(double x) {
 
 int hx_init(hx_model *model, const void *data, size_t bytes) {
     const uint8_t *p = data;
-    if (!model || !p || bytes < 16 || memcmp(p, "HX03", 4) || u16(p+14)) return 0;
+    if (!model || !p || bytes < 16 || u16(p+14)) return 0;
+    int persistent = !memcmp(p, "HX04", 4);
+    if (!persistent && memcmp(p, "HX03", 4)) return 0;
     int d = u16(p+4), w = u16(p+6), n = u16(p+8);
     if (!d || d > 4096 || d%24 || !w || w > 32768 || w%4 || n < 2 || n > 64) return 0;
     size_t trits = (size_t)d*d/12;
@@ -39,7 +41,7 @@ int hx_init(hx_model *model, const void *data, size_t bytes) {
         }
     }
     if (memchr(layer, 128, 256*d)) return 0;
-    *model = (hx_model){p, d, w, n, up, down};
+    *model = (hx_model){p, d, w, n, up, down, persistent};
     return 1;
 }
 
@@ -118,21 +120,40 @@ static void refine(int8_t *x, int d, const int8_t *bias, const uint8_t *r) {
     }
 }
 
+/* Expand to the 28 gate positions. Each bit in the result marks one live row. */
+static unsigned slots(const hx_state *s, int persistent, uint8_t val[28]) {
+    unsigned live = hx_live(s);
+    unsigned first = persistent ? (live & 31u) : s->extra;
+    unsigned second = live;
+    memcpy(val, s->recent, 7);
+    memcpy(val + 7, s->first, 5);
+    memcpy(val + 12, s->recent, 7);
+    memcpy(val + 19, s->latest, 9);
+    if (persistent) {
+        val[18] = s->extra;
+        second |= 1u << 6;
+    }
+    return (live & 127u) | (first << 7) | (second << 12);
+}
+
 void hx_step(const hx_model *m, hx_state *s, void *scratch, uint8_t token, float logits[256]) {
     int d = m->d, width = m->width;
     int8_t *x = scratch, *h = x + d;
     const int8_t *emb = (const int8_t *)m->payload, *gate = emb + 256*d;
     const uint8_t *p = m->payload + 424*d;
-    Banks *banks = &s->banks;
-    advance(banks, token, 1);
+    uint8_t val[28];
+    hx_advance(s, token, m->persistent);
+    unsigned live = slots(s, m->persistent, val);
     memset(x, 0, d);
     for (int i = 0; i < m->depth; ++i) {
         if (i < 2) {
             int mix[4096];
             memset(mix, 0, d * sizeof *mix);
             for (int j = i ? 12 : 0; j < (i ? 28 : 12); ++j) {
-                if (!banks->pt[j]) continue;
-                const int8_t *e = emb + banks->val[j]*d, *g = gate + gate_id(banks, j)*d;
+                if (!(live & (1u << j))) continue;
+                int v = val[j];
+                int wire = (v & 32) ? (v >> (2-i)) % 5 : 5;
+                const int8_t *e = emb + v*d, *g = gate + (j*6 + wire)*d;
                 for (int k = 0; k < d; ++k) mix[k] += e[k]*g[k];
             }
             for (int k = 0; k < d; ++k) x[k] = clip(x[k] + rounded(mix[k], 128));

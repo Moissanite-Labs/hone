@@ -15,3 +15,6 @@ test = ["pytest>=8"]
 
 [tool.setuptools.packages.find]
 include = ["honex*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

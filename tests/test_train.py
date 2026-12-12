@@ -38,7 +38,7 @@ def test_rope_is_causal_and_supports_bf16():
     )
 
 
-@pytest.mark.parametrize("arch", ["hone", "rope"])
+@pytest.mark.parametrize("arch", ["hone", "hone-persistent", "rope"])
 def test_safetensors_roundtrip(tmp_path, arch):
     torch.manual_seed(17)
     cfg = train.preset("small", arch)
@@ -65,7 +65,7 @@ def test_export_rejects_lossy_state(tmp_path):
         save_pretrained(cfg.build().half(), cfg, tmp_path)
 
 
-@pytest.mark.parametrize("arch", ["hone", "rope"])
+@pytest.mark.parametrize("arch", ["hone", "hone-persistent", "rope"])
 def test_resume_after_interruption(tmp_path, arch, monkeypatch, capsys):
     data = tmp_path / "train"
     valid = tmp_path / "valid"
@@ -102,10 +102,12 @@ def test_resume_after_interruption(tmp_path, arch, monkeypatch, capsys):
         patch.setattr(train, "_checkpoint", interrupt)
         with pytest.raises(InterruptedError):
             train.main(args + ["--out", str(run)])
-    resume = args + ["--out", str(run), "--resume"]
+    # The previous default was HX03. Omitting --arch on restart must preserve it.
+    resume = args[2:] + ["--out", str(run), "--resume"]
     train.main(resume)
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     np.testing.assert_equal(rows[-2]["start_step"], 2)
+    np.testing.assert_equal(rows[-2]["config"]["arch"], arch)
     np.testing.assert_equal(
         (rows[-1]["train_tokens"], rows[-1]["valid_tokens"]), (96, 40)
     )

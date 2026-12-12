@@ -74,13 +74,14 @@ def _stage(z, u, v, r, bias):
 
 
 class HoneX(nn.Module):
-    def __init__(self, d=120, width=460, depth=2):
+    def __init__(self, d=120, width=460, depth=2, *, persistent=False):
         super().__init__()
         if d <= 0 or d % 24 or width <= 0 or width % 4 or depth < 2:
             raise ValueError(
                 "expected d a multiple of 24, width a multiple of 4 and depth >= 2"
             )
         self.d, self.width, self.depth = d, width, depth
+        self.persistent = persistent
         self.e = nn.Parameter(torch.randn(256, d) * 0.65)
         init = torch.tensor(
             [0.8, 0.5, 0.4, 0.32, 0.25, 0.2, 0.15]
@@ -99,7 +100,7 @@ class HoneX(nn.Module):
     def mix(self, ids, e, gate):
         from .routing import mix
 
-        return mix(ids, e, gate)
+        return mix(ids, e, gate, persistent=self.persistent)
 
     def forward(self, ids):
         banks = self.mix(ids, integer(self.e * 32), integer(self.gate * 128))

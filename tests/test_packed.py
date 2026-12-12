@@ -52,6 +52,7 @@ def test_integer_grid():
     )
 
 
+@pytest.mark.parametrize("persistent", [False, True])
 @pytest.mark.parametrize(
     "d,width,depth,size",
     [
@@ -61,10 +62,11 @@ def test_integer_grid():
         (384, 64, 4, None),
     ],
 )
-def test_decode(tmp_path, d, width, depth, size):
+def test_decode(tmp_path, d, width, depth, size, persistent):
     torch.manual_seed(103)
-    model = HoneX(d, width, depth)
+    model = HoneX(d, width, depth, persistent=persistent)
     raw = pack(model)
+    np.testing.assert_equal(raw[:4], b"HX04" if persistent else b"HX03")
     if size:
         np.testing.assert_equal(len(raw), size)
     restored = unpack(raw)

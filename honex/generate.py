@@ -10,7 +10,7 @@ import torch
 from .export import load_pretrained
 from .model import HoneX
 from .packed import unpack
-from .routing import addresses
+from .routing import addresses, advance
 from .stream import Stream
 
 
@@ -24,6 +24,9 @@ def _prompt(source, state):
         data = last + chunk
         last = data[-1:]
         ids = torch.tensor([list(data[:-1])], device=state.device)
+        if state.dtype == torch.uint8:
+            _, state = advance(ids, state)
+            continue
         recent = torch.cat((ids.flip(1), state[:, :7]), 1)[:, :7]
         slots = []
         for bank, old in enumerate((state[:, 7:12], state[:, 19:])):

@@ -2,6 +2,8 @@
 
 Hone-X reads raw bytes. A target byte has exactly one prediction, so a summed cross-entropy in nats divided by the target count and by log(2) gives bits per byte. Use separate, disjoint training and validation streams. A stream is one file and the sampler can cross any boundary inside it. Split source documents before concatenation and keep the test set separate.
 
+New CLI runs default to `--arch hone-persistent` (HX04). Use `--arch hone` to reproduce the original HX03 study. On restart the trainer reads the saved route if you omit `--arch`. Both safetensors exports and packed files identify their route. In Python use `HoneX(persistent=True)` or `ModelConfig("hone-persistent").build()` for HX04. Existing `HoneX()` calls keep HX03. Train on the intended route because the same gate positions read different bytes.
+
 ## Run on one GPU
 
 Start with a Python environment containing CUDA-enabled PyTorch. Install the package from the repository root and run the two-step worker check for both architectures. This exercises compilation, BF16, fused AdamW, NVML, validation and export on a small synthetic input. The check needs a GPU with an NVML energy counter.
@@ -78,7 +80,7 @@ with torch.inference_mode():
     next_byte = logits.argmax(-1)
 ```
 
-Use `device="cpu"` on both calls and `step = decoder` for eager CPU execution. The state has 28 int16 entries per request (56 bytes), independent of sequence length. The empty marker is 256. Slots can be overwritten. The returned state is a fresh tensor, so two continuations can share one prefix. Discard old states to keep memory constant.
+Use `device="cpu"` on both calls and `step = decoder` for eager CPU execution. HX04 carries 24 uint8 entries per request using the [C layout](honex.md#packed-c11-decoding). HX03 retains the original PyTorch interface with 28 int16 entries and empty marker 256. The returned state is a fresh tensor, so two continuations can share one prefix. Discard old states to keep memory constant. Start each document with a fresh state to clear the retained header.
 
 The frozen PyTorch decoder stores integer grid values in FP32 buffers plus a shared `28 × 257 × d` FP32 table. Account for these separately from the packed file. Use FP32 outside autocast when comparing logits. The snapshot stays fixed if the original model is trained further.
 

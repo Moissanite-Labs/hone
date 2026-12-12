@@ -11,6 +11,7 @@ from .model import HoneX, _FourLevels, gains, integer
 
 HEADER = struct.Struct("<4sHHHHHH")
 MAGIC = b"HX03"
+PERSISTENT = b"HX04"
 
 
 def packed_size(d, width, depth):
@@ -38,7 +39,8 @@ def pack(model):
     up, down = gains(d, width, depth)
     if not all(torch.isfinite(p).all() for p in model.parameters()):
         raise ValueError("non-finite weights")
-    buf = bytearray(HEADER.pack(MAGIC, d, width, depth, up, down, 0))
+    magic = PERSISTENT if model.persistent else MAGIC
+    buf = bytearray(HEADER.pack(magic, d, width, depth, up, down, 0))
 
     def i8(x, scale):
         buf.extend(integer(x * scale).to(torch.int8).cpu().numpy().tobytes())
@@ -64,13 +66,13 @@ def unpack(data):
         raise ValueError("short header")
     magic, d, width, depth, up, down, reserved = HEADER.unpack_from(data)
     if (
-        magic != MAGIC
+        magic not in (MAGIC, PERSISTENT)
         or reserved
         or len(data) != packed_size(d, width, depth)
         or (up, down) != gains(d, width, depth)
     ):
         raise ValueError("invalid checkpoint")
-    model = HoneX(d, width, depth)
+    model = HoneX(d, width, depth, persistent=magic == PERSISTENT)
     pos = HEADER.size
 
     def read(p, scale, kind=8):

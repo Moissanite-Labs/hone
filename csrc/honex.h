@@ -3,17 +3,13 @@
 
 #include <stdint.h>
 #include <stddef.h>
-#include "bank.h"
+#include "state.h"
 
 /* A view. The caller owns the immutable backing bytes for its entire lifetime. */
 typedef struct {
     const uint8_t *payload;
-    int d, width, depth, up, down;
+    int d, width, depth, up, down, persistent;
 } hx_model;
-
-typedef struct {
-    Banks banks;
-} hx_state;
 
 /* Returns zero on malformed input. Initialise once before sharing across streams. */
 int hx_init(hx_model *model, const void *data, size_t bytes);

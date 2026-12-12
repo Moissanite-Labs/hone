@@ -6,9 +6,13 @@ V3 gives the hidden maps four levels throughout training. This leaves room for a
 
 ## From a byte to a state
 
-The first two stages each receive a bank of the seven most recent bytes and a table of the most recent byte written at each address. Byte `x` writes to `x % 5` in the first table and `(x ^ (x >> 4)) % 9` in the second. Reads include the current write. For bank index `b` starting at zero, a stored byte selects gate `(x >> (2 - b)) % 5` if bit 5 is set and gate 5 otherwise. Each slot has its own six vectors. Empty slots contribute zero.
+In the original HX03 route the first two stages each receive the seven most recent bytes and a table of the most recent byte written at each address. Byte `x` writes to `x % 5` in the first table and `(x ^ (x >> 4)) % 9` in the second. Nine letters, `ABCDEFGIL`, overwrite every slot.
 
-We use the stationary version of the byte route. A byte keeps its marker until replacement. Segment composition takes a seven-byte suffix and the rightmost nonempty write for each address. Each operation is associative. [Parallel training](../honex/routing.py) finds the last write by a cumulative maximum of timestamps and sums precomputed embedding times gate vectors with an embedding bag. The table has one extra row per slot to represent empty. The computation has no Python loop over sequence positions. Additional stages operate on the same token's residual, so depth adds no carried state.
+HX04 uses the five first-table gates for the first five bytes in arrival order. Once written, each stays fixed until reset. The second bank receives the six most recent bytes, the running sum of all bytes modulo 256 and the same nine-address table. Both routes include the current write. For bank index `b` starting at zero, a stored byte selects gate `(x >> (2 - b)) % 5` if bit 5 is set and gate 5 otherwise. Each slot has its own six vectors. Empty slots contribute zero.
+
+To compose two HX04 segments, concatenate their prefixes and take the first five bytes, concatenate their recent windows in time order and take the last seven, keep the rightmost nonempty write at each address and add their sums modulo 256. Each component is associative, with the empty segment as identity. A common suffix translates both sums by the same amount. It preserves every existing sum difference, including any single substitution anywhere in equal-length streams. It also preserves any difference at an already filled prefix position. This rules out a universal reset. It still allows collisions, for instance `startAB` and `startBA` followed by `ABCDEFGIL`. The [paired experiment](../studies/persistence.md) measures how much the trained network can recover.
+
+[Parallel training](../honex/routing.py) uses causal prefix indices, a cumulative sum and a cumulative maximum of write timestamps. An embedding bag sums precomputed embedding times gate vectors. The table has one extra row per slot to represent empty. The computation has no Python loop over sequence positions. Additional stages operate on the same token's residual, so depth adds no carried state.
 
 ## Refinement and rounding
 
@@ -36,9 +40,19 @@ printf 'To be' | build/decode build/model.hx > build/logits.f32
 
 The executable emits 256 native float32 logits for each input byte. For an embedded decoder, call [hx_init](../csrc/honex.h) once with an immutable buffer and keep the buffer alive. It validates dimensions, exact size, gains, signed bytes and ternary codes. Allocate `hx_scratch(&model)` bytes per concurrent call and initialise one `hx_state` per stream with `hx_reset`. Each `hx_step` takes one byte. Reset at document boundaries. Loading and stepping leave all weights in packed form.
 
-`make` targets the build machine. AVX-512F selects a vectorised 2-bit dot product and VNNI enables unsigned-code × signed-byte dot products. They subtract the signed input sum with the corresponding zero point. Use `make -B NATIVE=` for portable C11. The decoder carries 56 bytes per stream and needs d + f bytes of caller scratch plus a fixed 16 KiB mixer buffer on the stack, output and ordinary function locals. The [PyTorch stream](training.md#decode-one-byte-at-a-time) has its own expanded shared buffers.
+`make` targets the build machine. AVX-512F selects a vectorised 2-bit dot product and VNNI enables unsigned-code × signed-byte dot products. They subtract the signed input sum with the corresponding zero point. Use `make -B NATIVE=` for portable C11. The decoder needs d + f bytes of caller scratch plus a fixed 16 KiB mixer buffer on the stack, output and ordinary function locals. The [PyTorch stream](training.md#decode-one-byte-at-a-time) has its own expanded shared buffers.
 
-The 16-byte header begins with ASCII `HX03` and six little-endian unsigned 16-bit fields for d, f, n, up gain, down gain and zero. The payload is row-major. Signed bytes use two's complement. Every two-bit array packs four adjacent entries per byte, first entry in the low bits.
+Both C routes now carry exactly [24 bytes](../csrc/state.h). Recompile C callers and reset existing streams because the previous state occupied 56 bytes. HX03 weights still reproduce the original logits. The all-zero state is empty, including when a document begins with NUL.
+
+| Byte offsets | HX04 | HX03 |
+|---|---|---|
+| 0–6 | Recent, newest first | Same |
+| 7–15 | Nine last writes | Same |
+| 16–20 | First five bytes, oldest first | Five last writes |
+| 21–22 | Little-endian occupancy mask for offsets 0–15. Bits 0–4 also mark the first five bytes | Occupancy mask for offsets 0–15 |
+| 23 | Running sum modulo 256 | Five occupancy bits for offsets 16–20 |
+
+The 16-byte header begins with ASCII `HX03` or `HX04` and six little-endian unsigned 16-bit fields for d, f, n, up gain, down gain and zero. The tag selects the route the model trained on. The payload is row-major. Signed bytes use two's complement. Every two-bit array packs four adjacent entries per byte, first entry in the low bits.
 
 | Order | Data | Bytes |
 |---|---|---:|

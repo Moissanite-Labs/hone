@@ -1,5 +1,7 @@
 # Hone-X v3 at two fixed byte budgets
 
+These measurements used HX03 and the original 56-byte decoder. The [persistent state study](persistence.md) tests what happens when distractors cover both tables, and measures the 24-byte decoder separately.
+
 The previous readout put the space character in the same scale group as several bytes that never appeared in training. On three of six checkpoints the encoder erased the entire row. [Changing just the grouping](diagnosis/README.md) recovered most of the head loss. We then trained a different allocation of the same storage, using four-level feed-forward weights throughout training and keeping the vocabulary projection on its INT8 training grid.
 
 ## Held-out bits per byte

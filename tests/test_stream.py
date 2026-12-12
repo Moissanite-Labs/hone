@@ -7,10 +7,11 @@ from honex.stream import Stream
 
 
 @torch.inference_mode()
+@pytest.mark.parametrize("persistent", [False, True])
 @pytest.mark.parametrize("d,width,depth,length", [(24, 48, 3, 4096), (120, 460, 2, 37)])
-def test_stream_parity(d, width, depth, length):
+def test_stream_parity(d, width, depth, length, persistent):
     torch.manual_seed(17)
-    model = HoneX(d, width, depth).eval()
+    model = HoneX(d, width, depth, persistent=persistent).eval()
     ids = torch.randint(256, (2, length))
     ids[0, :4] = torch.tensor([0, 255, 0, 32])
     expected = model(ids)
@@ -22,17 +23,23 @@ def test_stream_parity(d, width, depth, length):
     for i in range(length):
         actual[:, i], state = stream(ids[:, i], state)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-    np.testing.assert_equal(state.numel() * state.element_size(), 56 * len(ids))
-    torch.testing.assert_close(initial, torch.full_like(initial, 256))
+    nbytes = 24 if persistent else 56
+    np.testing.assert_equal(state.numel() * state.element_size(), nbytes * len(ids))
+    torch.testing.assert_close(
+        initial, torch.full_like(initial, 0 if persistent else 256)
+    )
 
 
 @torch.inference_mode()
-def test_compiled_snapshot_and_branches():
+@pytest.mark.parametrize("persistent", [False, True])
+def test_compiled_snapshot_and_branches(persistent):
     torch.manual_seed(61)
-    model = HoneX(48, 128)
+    model = HoneX(48, 128, persistent=persistent)
     stream = Stream(model)
     step = torch.compile(stream, backend="inductor", fullgraph=True)
     ids = torch.tensor([[97, 255], [97, 0]])
+    report = torch._dynamo.explain(stream)(ids[:, 0], stream.initial_state(2))
+    np.testing.assert_equal((report.graph_count, report.graph_break_count), (1, 0))
     expected = model(ids)
     for p in model.parameters():
         p.zero_()

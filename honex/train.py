@@ -37,7 +37,11 @@ def parse_args(argv):
     p.add_argument("--train", type=Path, required=True)
     p.add_argument("--valid", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--arch", choices=["hone", "rope"], default="hone")
+    p.add_argument(
+        "--arch",
+        choices=["hone", "hone-persistent", "rope"],
+        help="defaults to hone-persistent for new runs and the saved route on resume",
+    )
     p.add_argument("--preset", choices=PRESETS, default="small")
     p.add_argument("--steps", type=int, default=1400)
     p.add_argument("--batch", type=int, default=4)
@@ -146,7 +150,11 @@ def main(argv=None):
     valid, valid_sha = _corpus(a.valid, a.context)
     if train_sha == valid_sha:
         raise ValueError("identical training and validation data")
-    cfg = preset(a.preset, a.arch)
+    if a.resume:
+        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        if a.arch is None:
+            a.arch = state["settings"]["config"]["arch"]
+    cfg = preset(a.preset, a.arch or "hone-persistent")
     settings = {
         "config": asdict(cfg),
         "steps": a.steps,
@@ -173,7 +181,6 @@ def main(argv=None):
     )
     start = 0
     if a.resume:
-        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
         if state["settings"] != settings:
             raise ValueError(
                 "resume requires the same data, architecture and training settings"

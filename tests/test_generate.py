@@ -11,9 +11,10 @@ from honex.stream import Stream
 
 
 @torch.inference_mode()
-def test_cli_binary_and_sampling(tmp_path):
+@pytest.mark.parametrize("arch", ["hone", "hone-persistent"])
+def test_cli_binary_and_sampling(tmp_path, arch):
     torch.manual_seed(17)
-    cfg = ModelConfig("hone", 24, 48)
+    cfg = ModelConfig(arch, 24, 48)
     model = cfg.build()
     save_pretrained(model, cfg, tmp_path)
     packed = tmp_path / "model.hx"
@@ -41,10 +42,11 @@ def test_cli_binary_and_sampling(tmp_path):
 
 
 @torch.inference_mode()
+@pytest.mark.parametrize("arch", ["hone", "hone-persistent"])
 @pytest.mark.parametrize("prompt", [b"\x00", bytes(range(256)) + b"\xff" * 3844])
-def test_chunked_prompt(prompt):
+def test_chunked_prompt(prompt, arch):
     torch.manual_seed(17)
-    model = ModelConfig("hone", 24, 48).build()
+    model = ModelConfig(arch, 24, 48).build()
     decoder = Stream(model)
     token, state = _prompt(BytesIO(prompt), decoder.initial_state(1))
     actual, _ = decoder(token, state)

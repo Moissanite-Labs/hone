@@ -1,5 +1,7 @@
 """Compile both byte banks and backpropagate through the straight-through estimators."""
 
+import os
+
 import numpy as np
 import pytest
 import torch
@@ -9,7 +11,9 @@ from honex.model import HoneX
 from honex.routing import addresses
 from honex.train import _loss
 
-DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
+DEVICES = ["cpu"]
+if os.getenv("CUDA_VISIBLE_DEVICES") != "" and torch.cuda.is_available():
+    DEVICES.append("cuda")
 
 
 def _banks(ids):
@@ -45,11 +49,13 @@ def test_inductor_addresses(device, dynamic):
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("dynamic", [False, True], ids=["static", "dynamic"])
 @pytest.mark.parametrize("bf16", [False, True], ids=["fp32", "bf16"])
-def test_inductor_training_step(device, dynamic, bf16):
+@pytest.mark.parametrize("persistent", [False, True], ids=["hx03", "hx04"])
+def test_inductor_training_step(device, dynamic, bf16, persistent):
     if device == "cuda" and bf16 and not torch.cuda.is_bf16_supported():
         pytest.skip("BF16 unavailable")
     torch.manual_seed(17)
-    model = HoneX(24, 48).to(device)
+    torch._dynamo.reset()
+    model = HoneX(24, 48, persistent=persistent).to(device)
     compiled = torch.compile(model, backend="inductor", fullgraph=True, dynamic=dynamic)
 
     def step(net, batch):
@@ -71,12 +77,21 @@ def test_inductor_training_step(device, dynamic, bf16):
         expected, eager_grads = step(model, batch)
         actual, grads = step(compiled, batch)
         torch.testing.assert_close(actual, expected, atol=0, rtol=0)
-        torch.testing.assert_close(grads, eager_grads, atol=1e-6, rtol=1e-5)
+        torch.testing.assert_close(grads, eager_grads, atol=1e-6, rtol=0)
+        worst = max((g - eager_grads[k]).abs().max().item() for k, g in grads.items())
+        np.testing.assert_array_less(worst, 1e-6)
+        np.testing.assert_equal(
+            all(g.count_nonzero().item() for g in grads.values()), True
+        )
+        print(f"length={length} max_abs_grad_diff={worst:.10g}")
 
 
-def test_training_graph_has_no_breaks():
+@pytest.mark.parametrize("persistent", [False, True], ids=["hx03", "hx04"])
+def test_training_graph_has_no_breaks(persistent):
     torch.manual_seed(17)
-    report = torch._dynamo.explain(_loss)(HoneX(24, 48), torch.randint(256, (2, 18)))
+    report = torch._dynamo.explain(_loss)(
+        HoneX(24, 48, persistent=persistent), torch.randint(256, (2, 18))
+    )
     np.testing.assert_equal(
         (report.graph_count, report.graph_break_count),
         (1, 0),

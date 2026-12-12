@@ -23,18 +23,21 @@ class ModelConfig:
     def build(self):
         if self.arch == "rope" and self.heads is not None:
             return Rope(self.d, self.width, self.depth, self.heads)
-        if self.arch == "hone" and self.heads is None:
+        if self.arch in ("hone", "hone-persistent") and self.heads is None:
             from .model import HoneX
 
-            return HoneX(self.d, self.width, self.depth)
-        raise ValueError(
-            "choose hone without heads or rope with an explicit head count"
-        )
+            return HoneX(
+                self.d,
+                self.width,
+                self.depth,
+                persistent=self.arch == "hone-persistent",
+            )
+        raise ValueError("Hone-X takes no heads, RoPE needs an explicit head count")
 
     def metadata(self):
         return {
-            "model_type": "hone_x_v3" if self.arch == "hone" else "hone_rope",
-            "architectures": ["HoneX" if self.arch == "hone" else "Rope"],
+            "model_type": "hone_rope" if self.arch == "rope" else "hone_x_v3",
+            "architectures": ["Rope" if self.arch == "rope" else "HoneX"],
             "vocab_size": 256,
             "torch_dtype": "float32",
             "config_version": 1,
@@ -59,7 +62,8 @@ def save_pretrained(model, cfg: ModelConfig, directory):
             model.blocks[0].heads,
         )
     elif isinstance(model, HoneX):
-        actual = ModelConfig("hone", model.d, model.width, model.depth)
+        arch = "hone-persistent" if model.persistent else "hone"
+        actual = ModelConfig(arch, model.d, model.width, model.depth)
     else:
         raise TypeError("expected an unwrapped HoneX or Rope")
     if actual != cfg:
