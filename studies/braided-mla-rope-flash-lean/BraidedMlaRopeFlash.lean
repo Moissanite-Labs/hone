@@ -18,9 +18,9 @@
        (canonical witness `R(3/5, 4/5)` x `diag(2, 1)` => `||[R, W]||_F^2 = 32/25 > 0`), and
        position-dependent key leakage obstructs any static query-absorbed matrix across `t_1 != t_2`.
      - Exact Decoupled-RoPE orthogonal content/positional split `<q_s, k_t> = <W_UK^T q_s^nope, c_t>
-       + <R_s q_s^pe, R_t k_t^pe>` (`0` phase-absorption leakage) + `0`-bpw linear key-bias split
+       + <R_s q_s^pe, R_t k_t^pe>` (`0` phase-absorption leakage) + exact linear key-bias split
        `R_t(W_k h + b_k) == R_t(W_k h) + R_t b_k`.
-  4. Flash Online-Softmax Projective Tile Monoid, Asymmetric Rescaling Drift, & Phase Amplification:
+  4. Flash Online-Softmax Projective Semigroup, Independent-Gauge Monoid, Drift, & Phase Amplification:
      - Exact joint projective rescaling invariance `(alpha N_1 + alpha N_2) / (alpha Z_1 + alpha Z_2)
        == (N_1 + N_2) / (Z_1 + Z_2)` (`O_full = 25/16` canonical witness).
      - Exact closed-form asymmetric rescaling drift identity:
@@ -30,8 +30,11 @@
        amplifying signed phase perturbations.
      - Arbitrary-length backward softmax Jacobian identity `D = <dO, O>` (`175/64` witness) and
        exact logit-gradient zero-sum conservation `sum_i dS_i == 0`.
-     - Commutativity, associativity, and arbitrary tile-tree partition invariance of the
-       homogeneous projective online-softmax monoid.
+     - Common-chart commutative semigroup (`SoftmaxTile`, `Z > 0`, nonempty summaries), independent
+       two-gauge transition into a shared chart (`GaugedTile`, `gaugedMerge`), and commutative monoid
+       with explicit `empty` identity and normalization guard (`SoftmaxSummary`, `summaryOutputQ`).
+     - Scope: these theorems prove exact rational/integer algebraic identities over `Q`/`Z`, distinct
+       from runtime arithmetic overhead or bit-for-bit IEEE-754 floating-point equivalence.
 -/
 
 namespace BraidedMlaRopeFlash
@@ -1057,7 +1060,7 @@ theorem decoupled_mla_rope_exact_factorization
   have hEq : Z.eq directTotal absorbedTotal := Z.eq_add hAbs (Z.eq_refl _)
   exact ⟨hEq, Z.eq_trans (Z.eq_sub hEq (Z.eq_refl _)) (Z.sub_self _)⟩
 
-/-! ## Section 6: Flash Online-Softmax Projective Tile Monoid, Drift, & Phase Amplification -/
+/-! ## Section 6: Flash Online-Softmax Projective Semigroup, Independent-Gauge Monoid, & Drift -/
 
 set_option genInjectivity false in
 /-- Homogeneous projective online-softmax tile accumulator `(zDenPred, nNum)` representing
@@ -1132,18 +1135,18 @@ theorem online_softmax_joint_rescale_invariance (aPred : Nat) (T1 T2 : SoftmaxTi
           (Z.mul_assoc A Nsum (Z.ofNat Dsum))))
   exact Z.eq_trans hL (Z.eq_symm hR)
 
-/-- Exact Projective-Monoid Commutativity across Arbitrary Attention Tiles:
+/-- Exact Common-Chart Commutative Semigroup Commutativity across Nonempty Tiles (`Z > 0`):
     `O(T1 (+) T2) == O(T2 (+) T1)`. -/
-theorem online_softmax_monoid_comm (T1 T2 : SoftmaxTile) :
+theorem online_softmax_semigroup_comm (T1 T2 : SoftmaxTile) :
     Q.eq (tileOutputQ (tileMerge T1 T2)) (tileOutputQ (tileMerge T2 T1)) := by
   unfold tileOutputQ tileMerge Q.eq Q.den
   have hz : T1.zPred + T2.zPred = T2.zPred + T1.zPred := Nat.add_comm T1.zPred T2.zPred
   rw [hz]
   exact Z.eq_mul_right _ (Z.add_comm T1.nNum T2.nNum)
 
-/-- Exact Projective-Monoid Associativity across Arbitrary Attention Tile Trees:
+/-- Exact Common-Chart Commutative Semigroup Associativity across Nonempty Tile Trees (`Z > 0`):
     `O((T1 (+) T2) (+) T3) == O(T1 (+) (T2 (+) T3))`. -/
-theorem online_softmax_monoid_assoc (T1 T2 T3 : SoftmaxTile) :
+theorem online_softmax_semigroup_assoc (T1 T2 T3 : SoftmaxTile) :
     Q.eq (tileOutputQ (tileMerge (tileMerge T1 T2) T3))
          (tileOutputQ (tileMerge T1 (tileMerge T2 T3))) := by
   unfold tileOutputQ tileMerge Q.eq Q.den
@@ -1157,11 +1160,300 @@ theorem online_softmax_monoid_assoc (T1 T2 T3 : SoftmaxTile) :
   rw [hz]
   exact Z.eq_mul_right _ (Z.add_assoc T1.nNum T2.nNum T3.nNum)
 
-/-- Four-Tile Arbitrary Partition-Tree Invariance (`((T1 + T2) + (T3 + T4)) == (((T1 + T2) + T3) + T4)`). -/
+/-- Four-Tile Common-Chart Partition-Tree Invariance (`((T1 + T2) + (T3 + T4)) == (((T1 + T2) + T3) + T4)`). -/
 theorem online_softmax_four_tile_tree_invariance (T1 T2 T3 T4 : SoftmaxTile) :
     Q.eq (tileOutputQ (tileMerge (tileMerge T1 T2) (tileMerge T3 T4)))
          (tileOutputQ (tileMerge (tileMerge (tileMerge T1 T2) T3) T4)) :=
-  Q.eq_symm (online_softmax_monoid_assoc (tileMerge T1 T2) T3 T4)
+  Q.eq_symm (online_softmax_semigroup_assoc (tileMerge T1 T2) T3 T4)
+
+private def tileEq (T1 T2 : SoftmaxTile) : Prop :=
+  T1.zPred = T2.zPred ∧ Z.eq T1.nNum T2.nNum
+
+private theorem mulDenPred_comm_local (a b : Nat) : Q.mulDenPred a b = Q.mulDenPred b a := by
+  unfold Q.mulDenPred
+  rw [Nat.mul_comm a b, Nat.add_assoc (b * a) a b, Nat.add_comm a b, ← Nat.add_assoc]
+
+private theorem mulDenPred_assoc_local (a b c : Nat) :
+    Q.mulDenPred (Q.mulDenPred a b) c = Q.mulDenPred a (Q.mulDenPred b c) := by
+  have hs : Q.mulDenPred (Q.mulDenPred a b) c + 1 = Q.mulDenPred a (Q.mulDenPred b c) + 1 := by
+    rw [Q.mulDenPred_succ (Q.mulDenPred a b) c,
+        Q.mulDenPred_succ a b,
+        Q.mulDenPred_succ a (Q.mulDenPred b c),
+        Q.mulDenPred_succ b c]
+    exact nat_mul_assoc_local (a + 1) (b + 1) (c + 1)
+  exact Nat.succ.inj hs
+
+private theorem tileEq_trans_local {A B C : SoftmaxTile}
+    (h1 : tileEq A B) (h2 : tileEq B C) : tileEq A C :=
+  ⟨Eq.trans h1.1 h2.1, Z.eq_trans h1.2 h2.2⟩
+
+private theorem tileOutputQ_eq_of_tileEq {T1 T2 : SoftmaxTile} (h : tileEq T1 T2) :
+    Q.eq (tileOutputQ T1) (tileOutputQ T2) := by
+  unfold tileOutputQ Q.eq Q.den
+  rw [h.1]
+  exact Z.eq_mul_right _ h.2
+
+private theorem tileMerge_cong_local {A1 A2 B1 B2 : SoftmaxTile}
+    (hA : tileEq A1 A2) (hB : tileEq B1 B2) : tileEq (tileMerge A1 B1) (tileMerge A2 B2) := by
+  refine ⟨?_, Z.eq_add hA.2 hB.2⟩
+  change A1.zPred + B1.zPred + 1 = A2.zPred + B2.zPred + 1
+  rw [hA.1, hB.1]
+
+private theorem tileScalePos_eq_scale_local {a b : Nat} (h : a = b) (T : SoftmaxTile) :
+    tileEq (tileScalePos a T) (tileScalePos b T) := by
+  rw [h]
+  exact ⟨rfl, Z.eq_refl _⟩
+
+private theorem tileScalePos_cong_local {a b : Nat} (hg : a = b) {T1 T2 : SoftmaxTile}
+    (hT : tileEq T1 T2) : tileEq (tileScalePos a T1) (tileScalePos b T2) := by
+  rw [hg]
+  unfold tileEq tileScalePos
+  rw [hT.1]
+  exact ⟨rfl, Z.eq_mul_left (Z.ofNat (b + 1)) hT.2⟩
+
+private theorem tileScalePos_comp_local (aPred bPred : Nat) (T : SoftmaxTile) :
+    tileEq (tileScalePos aPred (tileScalePos bPred T)) (tileScalePos (Q.mulDenPred aPred bPred) T) :=
+  ⟨(mulDenPred_assoc_local aPred bPred T.zPred).symm,
+   Z.eq_trans
+     (Z.eq_symm (Z.mul_assoc (Z.ofNat (aPred + 1)) (Z.ofNat (bPred + 1)) T.nNum))
+     (Z.eq_mul_right T.nNum (Z.eq_symm (Q.den_mul_eq aPred bPred)))⟩
+
+private theorem tileScalePos_merge_distrib_local (aPred : Nat) (T1 T2 : SoftmaxTile) :
+    tileEq (tileScalePos aPred (tileMerge T1 T2))
+           (tileMerge (tileScalePos aPred T1) (tileScalePos aPred T2)) := by
+  refine ⟨?_, Z.mul_add (Z.ofNat (aPred + 1)) T1.nNum T2.nNum⟩
+  have hs : Q.mulDenPred aPred (T1.zPred + T2.zPred + 1) + 1 =
+            (Q.mulDenPred aPred T1.zPred + Q.mulDenPred aPred T2.zPred + 1) + 1 := by
+    have s1 : (Q.mulDenPred aPred T1.zPred + Q.mulDenPred aPred T2.zPred + 1) + 1 =
+              (Q.mulDenPred aPred T1.zPred + 1) + (Q.mulDenPred aPred T2.zPred + 1) := by
+      rw [Nat.add_assoc (Q.mulDenPred aPred T1.zPred + Q.mulDenPred aPred T2.zPred) 1 1]
+      exact nat_add4_swap (Q.mulDenPred aPred T1.zPred) (Q.mulDenPred aPred T2.zPred) 1 1
+    have s2 : (T1.zPred + T2.zPred + 1) + 1 = (T1.zPred + 1) + (T2.zPred + 1) := by
+      rw [Nat.add_assoc (T1.zPred + T2.zPred) 1 1]
+      exact nat_add4_swap T1.zPred T2.zPred 1 1
+    rw [Q.mulDenPred_succ aPred (T1.zPred + T2.zPred + 1), s1, s2,
+        Q.mulDenPred_succ aPred T1.zPred, Q.mulDenPred_succ aPred T2.zPred,
+        Nat.mul_add (aPred + 1) (T1.zPred + 1) (T2.zPred + 1)]
+  exact Nat.succ.inj hs
+
+set_option genInjectivity false in
+/-- Nonempty online-softmax tile summary paired with its own independently chosen positive
+    local gauge `g = gPred + 1 > 0` (`tile = g * tile_ref` relative to the global reference chart). -/
+structure GaugedTile where
+  gPred : Nat
+  tile : SoftmaxTile
+
+/-- Shared-gauge transition merge of two tiles expressed in *independently chosen* local gauges
+    `g1 = G1.gPred + 1` and `g2 = G2.gPred + 1`: rescales `G1.tile` by `g2` and `G2.tile` by `g1`
+    so both live in the common gauge `g1 * g2`, then adds them in that shared chart. -/
+def gaugedMerge (G1 G2 : GaugedTile) : GaugedTile :=
+  ⟨Q.mulDenPred G1.gPred G2.gPred,
+   tileMerge (tileScalePos G2.gPred G1.tile) (tileScalePos G1.gPred G2.tile)⟩
+
+private def gaugedEq (A B : GaugedTile) : Prop :=
+  A.gPred = B.gPred ∧ tileEq A.tile B.tile
+
+private theorem gaugedEq_refl_local (A : GaugedTile) : gaugedEq A A :=
+  ⟨rfl, ⟨rfl, Z.eq_refl _⟩⟩
+
+private theorem gaugedEq_trans_local {A B C : GaugedTile}
+    (h1 : gaugedEq A B) (h2 : gaugedEq B C) : gaugedEq A C :=
+  ⟨Eq.trans h1.1 h2.1, tileEq_trans_local h1.2 h2.2⟩
+
+private theorem gaugedMerge_cong_local {A1 A2 B1 B2 : GaugedTile}
+    (hA : gaugedEq A1 A2) (hB : gaugedEq B1 B2) :
+    gaugedEq (gaugedMerge A1 B1) (gaugedMerge A2 B2) := by
+  refine ⟨?_, tileMerge_cong_local (tileScalePos_cong_local hB.1 hA.2)
+                                   (tileScalePos_cong_local hA.1 hB.2)⟩
+  change Q.mulDenPred A1.gPred B1.gPred = Q.mulDenPred A2.gPred B2.gPred
+  rw [hA.1, hB.1]
+
+private theorem gaugedMerge_comm_exact_local (A B : GaugedTile) :
+    gaugedEq (gaugedMerge A B) (gaugedMerge B A) := by
+  refine ⟨mulDenPred_comm_local A.gPred B.gPred, ?_⟩
+  unfold gaugedMerge tileEq tileMerge
+  exact ⟨by rw [Nat.add_comm (tileScalePos B.gPred A.tile).zPred (tileScalePos A.gPred B.tile).zPred],
+         Z.add_comm _ _⟩
+
+/-- Independent-Gauge Online-Softmax Chart Transition Theorem:
+    Two nonempty reference tiles `R1`, `R2` expressed in two *independently chosen* positive
+    gauges `g1 = g1Pred + 1` and `g2 = g2Pred + 1` transition under `gaugedMerge` into one
+    shared gauge `g1 * g2` and recover the exact reference output `O(R1 (+) R2)` in `Q`. -/
+theorem online_softmax_gauged_independent_chart_merge
+    (g1Pred g2Pred : Nat) (R1 R2 : SoftmaxTile) :
+    Q.eq (tileOutputQ (gaugedMerge ⟨g1Pred, tileScalePos g1Pred R1⟩
+                                   ⟨g2Pred, tileScalePos g2Pred R2⟩).tile)
+         (tileOutputQ (tileMerge R1 R2)) := by
+  let gCommon := Q.mulDenPred g1Pred g2Pred
+  have h1 : tileEq (tileScalePos g2Pred (tileScalePos g1Pred R1)) (tileScalePos gCommon R1) :=
+    tileEq_trans_local (tileScalePos_comp_local g2Pred g1Pred R1)
+      (tileScalePos_eq_scale_local (mulDenPred_comm_local g2Pred g1Pred) R1)
+  have h2 : tileEq (tileScalePos g1Pred (tileScalePos g2Pred R2)) (tileScalePos gCommon R2) :=
+    tileScalePos_comp_local g1Pred g2Pred R2
+  have hMerge : tileEq
+      (gaugedMerge ⟨g1Pred, tileScalePos g1Pred R1⟩ ⟨g2Pred, tileScalePos g2Pred R2⟩).tile
+      (tileMerge (tileScalePos gCommon R1) (tileScalePos gCommon R2)) :=
+    tileMerge_cong_local h1 h2
+  exact Q.eq_trans (tileOutputQ_eq_of_tileEq hMerge)
+                   (online_softmax_joint_rescale_invariance gCommon R1 R2)
+
+/-- Exact Commutativity of Independent-Gauge Tile Merging:
+    merged gauges `g1 * g2 = g2 * g1` and rational outputs `O(G1 (+) G2) == O(G2 (+) G1)` agree. -/
+theorem online_softmax_gauged_comm (G1 G2 : GaugedTile) :
+    (gaugedMerge G1 G2).gPred = (gaugedMerge G2 G1).gPred ∧
+    Q.eq (tileOutputQ (gaugedMerge G1 G2).tile) (tileOutputQ (gaugedMerge G2 G1).tile) :=
+  ⟨mulDenPred_comm_local G1.gPred G2.gPred,
+   online_softmax_semigroup_comm (tileScalePos G2.gPred G1.tile) (tileScalePos G1.gPred G2.tile)⟩
+
+/-- Exact Associativity of Independent-Gauge Tile Merging:
+    merged gauges `(g1 * g2) * g3 = g1 * (g2 * g3)` and rational outputs agree across reassociation. -/
+theorem online_softmax_gauged_assoc (G1 G2 G3 : GaugedTile) :
+    (gaugedMerge (gaugedMerge G1 G2) G3).gPred = (gaugedMerge G1 (gaugedMerge G2 G3)).gPred ∧
+    Q.eq (tileOutputQ (gaugedMerge (gaugedMerge G1 G2) G3).tile)
+         (tileOutputQ (gaugedMerge G1 (gaugedMerge G2 G3)).tile) := by
+  let S1 := tileScalePos (Q.mulDenPred G2.gPred G3.gPred) G1.tile
+  let S2 := tileScalePos (Q.mulDenPred G1.gPred G3.gPred) G2.tile
+  let S3 := tileScalePos (Q.mulDenPred G1.gPred G2.gPred) G3.tile
+  have hL1 : tileEq (tileScalePos G3.gPred (tileScalePos G2.gPred G1.tile)) S1 :=
+    tileEq_trans_local (tileScalePos_comp_local G3.gPred G2.gPred G1.tile)
+      (tileScalePos_eq_scale_local (mulDenPred_comm_local G3.gPred G2.gPred) G1.tile)
+  have hL2 : tileEq (tileScalePos G3.gPred (tileScalePos G1.gPred G2.tile)) S2 :=
+    tileEq_trans_local (tileScalePos_comp_local G3.gPred G1.gPred G2.tile)
+      (tileScalePos_eq_scale_local (mulDenPred_comm_local G3.gPred G1.gPred) G2.tile)
+  have hL : tileEq (gaugedMerge (gaugedMerge G1 G2) G3).tile (tileMerge (tileMerge S1 S2) S3) :=
+    tileMerge_cong_local
+      (tileEq_trans_local
+        (tileScalePos_merge_distrib_local G3.gPred
+          (tileScalePos G2.gPred G1.tile) (tileScalePos G1.gPred G2.tile))
+        (tileMerge_cong_local hL1 hL2))
+      ⟨rfl, Z.eq_refl _⟩
+  have hR2 : tileEq (tileScalePos G1.gPred (tileScalePos G3.gPred G2.tile)) S2 :=
+    tileScalePos_comp_local G1.gPred G3.gPred G2.tile
+  have hR3 : tileEq (tileScalePos G1.gPred (tileScalePos G2.gPred G3.tile)) S3 :=
+    tileScalePos_comp_local G1.gPred G2.gPred G3.tile
+  have hR : tileEq (gaugedMerge G1 (gaugedMerge G2 G3)).tile (tileMerge S1 (tileMerge S2 S3)) :=
+    tileMerge_cong_local
+      ⟨rfl, Z.eq_refl _⟩
+      (tileEq_trans_local
+        (tileScalePos_merge_distrib_local G1.gPred
+          (tileScalePos G3.gPred G2.tile) (tileScalePos G2.gPred G3.tile))
+        (tileMerge_cong_local hR2 hR3))
+  exact ⟨mulDenPred_assoc_local G1.gPred G2.gPred G3.gPred,
+    Q.eq_trans (tileOutputQ_eq_of_tileEq hL)
+      (Q.eq_trans (online_softmax_semigroup_assoc S1 S2 S3)
+        (Q.eq_symm (tileOutputQ_eq_of_tileEq hR)))⟩
+
+/-- Four-Tile Independent-Gauge Partition-Tree Invariance:
+    Left-fold, right-fold, balanced, and reversed reductions of four independently gauged tiles
+    all produce identical rational outputs in `Q`. -/
+theorem online_softmax_gauged_four_tile_tree_invariance (G1 G2 G3 G4 : GaugedTile) :
+    let balanced := gaugedMerge (gaugedMerge G1 G2) (gaugedMerge G3 G4)
+    let leftFold := gaugedMerge (gaugedMerge (gaugedMerge G1 G2) G3) G4
+    let rightFold := gaugedMerge G1 (gaugedMerge G2 (gaugedMerge G3 G4))
+    let reversed := gaugedMerge (gaugedMerge (gaugedMerge G4 G3) G2) G1
+    Q.eq (tileOutputQ leftFold.tile) (tileOutputQ balanced.tile) ∧
+    Q.eq (tileOutputQ rightFold.tile) (tileOutputQ balanced.tile) ∧
+    Q.eq (tileOutputQ reversed.tile) (tileOutputQ balanced.tile) := by
+  intro balanced leftFold rightFold reversed
+  have hLB : Q.eq (tileOutputQ leftFold.tile) (tileOutputQ balanced.tile) :=
+    (online_softmax_gauged_assoc (gaugedMerge G1 G2) G3 G4).2
+  have hBR : Q.eq (tileOutputQ balanced.tile) (tileOutputQ rightFold.tile) :=
+    (online_softmax_gauged_assoc G1 G2 (gaugedMerge G3 G4)).2
+  have hRB : Q.eq (tileOutputQ rightFold.tile) (tileOutputQ balanced.tile) :=
+    Q.eq_symm hBR
+  have hRevEq : gaugedEq reversed rightFold :=
+    gaugedEq_trans_local
+      (gaugedMerge_cong_local
+        (gaugedEq_trans_local
+          (gaugedMerge_cong_local (gaugedMerge_comm_exact_local G4 G3) (gaugedEq_refl_local G2))
+          (gaugedMerge_comm_exact_local (gaugedMerge G3 G4) G2))
+        (gaugedEq_refl_local G1))
+      (gaugedMerge_comm_exact_local (gaugedMerge G2 (gaugedMerge G3 G4)) G1)
+  have hRevB : Q.eq (tileOutputQ reversed.tile) (tileOutputQ balanced.tile) :=
+    Q.eq_trans (tileOutputQ_eq_of_tileEq hRevEq.2) hRB
+  exact ⟨hLB, hRB, hRevB⟩
+
+set_option genInjectivity false in
+/-- Online-softmax tile summary with an explicit `empty` identity (empty or all-masked tile)
+    adjoined to nonempty gauged summaries carrying positive denominators `Z > 0`. -/
+inductive SoftmaxSummary where
+  | empty : SoftmaxSummary
+  | nonempty : GaugedTile → SoftmaxSummary
+
+/-- Commutative monoid merge on `SoftmaxSummary`: `empty` is the exact two-sided identity,
+    and two nonempty summaries transition into one shared gauge via `gaugedMerge`. -/
+def summaryMerge : SoftmaxSummary → SoftmaxSummary → SoftmaxSummary
+  | SoftmaxSummary.empty, SoftmaxSummary.empty => SoftmaxSummary.empty
+  | SoftmaxSummary.empty, SoftmaxSummary.nonempty G2 => SoftmaxSummary.nonempty G2
+  | SoftmaxSummary.nonempty G1, SoftmaxSummary.empty => SoftmaxSummary.nonempty G1
+  | SoftmaxSummary.nonempty G1, SoftmaxSummary.nonempty G2 =>
+      SoftmaxSummary.nonempty (gaugedMerge G1 G2)
+
+/-- Normalization guard: returns `Option.none` on `empty` (never dividing by `Z = 0` on
+    empty/all-masked tiles) and `Option.some (N / Z)` on any nonempty summary (`Z > 0`). -/
+def summaryOutputQ : SoftmaxSummary → Option Q
+  | SoftmaxSummary.empty => Option.none
+  | SoftmaxSummary.nonempty G => Option.some (tileOutputQ G.tile)
+
+/-- Output equivalence on `SoftmaxSummary`. -/
+def summaryOutputEq : SoftmaxSummary → SoftmaxSummary → Prop
+  | SoftmaxSummary.empty, SoftmaxSummary.empty => True
+  | SoftmaxSummary.empty, SoftmaxSummary.nonempty _ => False
+  | SoftmaxSummary.nonempty _, SoftmaxSummary.empty => False
+  | SoftmaxSummary.nonempty G1, SoftmaxSummary.nonempty G2 =>
+      Q.eq (tileOutputQ G1.tile) (tileOutputQ G2.tile)
+
+theorem online_softmax_summary_empty_guard :
+    summaryOutputQ SoftmaxSummary.empty = Option.none := rfl
+
+theorem online_softmax_summary_monoid_left_id (s : SoftmaxSummary) :
+    summaryMerge SoftmaxSummary.empty s = s := by
+  cases s with
+  | empty => rfl
+  | nonempty _ => rfl
+
+theorem online_softmax_summary_monoid_right_id (s : SoftmaxSummary) :
+    summaryMerge s SoftmaxSummary.empty = s := by
+  cases s with
+  | empty => rfl
+  | nonempty _ => rfl
+
+theorem online_softmax_summary_monoid_comm (s1 s2 : SoftmaxSummary) :
+    summaryOutputEq (summaryMerge s1 s2) (summaryMerge s2 s1) := by
+  cases s1 with
+  | empty =>
+    cases s2 with
+    | empty => exact True.intro
+    | nonempty G2 => exact Q.eq_refl (tileOutputQ G2.tile)
+  | nonempty G1 =>
+    cases s2 with
+    | empty => exact Q.eq_refl (tileOutputQ G1.tile)
+    | nonempty G2 => exact (online_softmax_gauged_comm G1 G2).2
+
+theorem online_softmax_summary_monoid_assoc (s1 s2 s3 : SoftmaxSummary) :
+    summaryOutputEq (summaryMerge (summaryMerge s1 s2) s3)
+                    (summaryMerge s1 (summaryMerge s2 s3)) := by
+  cases s1 with
+  | empty =>
+    cases s2 with
+    | empty =>
+      cases s3 with
+      | empty => exact True.intro
+      | nonempty G3 => exact Q.eq_refl (tileOutputQ G3.tile)
+    | nonempty G2 =>
+      cases s3 with
+      | empty => exact Q.eq_refl (tileOutputQ G2.tile)
+      | nonempty G3 => exact Q.eq_refl (tileOutputQ (gaugedMerge G2 G3).tile)
+  | nonempty G1 =>
+    cases s2 with
+    | empty =>
+      cases s3 with
+      | empty => exact Q.eq_refl (tileOutputQ G1.tile)
+      | nonempty G3 => exact Q.eq_refl (tileOutputQ (gaugedMerge G1 G3).tile)
+    | nonempty G2 =>
+      cases s3 with
+      | empty => exact Q.eq_refl (tileOutputQ (gaugedMerge G1 G2).tile)
+      | nonempty G3 => exact (online_softmax_gauged_assoc G1 G2 G3).2
 
 /-- Exact Closed-Form Asymmetric Rescaling Drift Identity (cleared by `q * (Z_1 + Z_2) * (q Z_1 + p Z_2)`
     for rational shift factor `alpha = p / q`):
@@ -1347,9 +1639,11 @@ theorem online_softmax_canonical_witness_minus_31_112_and_D_175_64 :
 /-- End-to-End Master Braided MLA x RoPE x Flash Online-Softmax Interference & Decoupling Theorem:
     Unites (1) exact MLA latent absorption (`217/20`),
     (2) exact RoPE non-commutativity obstruction on anisotropic projections (`32/25 > 0`),
-    (3) exact Decoupled-RoPE zero phase-absorption leakage & `0`-bpw key-bias linearity,
-    (4) exact asymmetric online-softmax drift (`-31/112`) vs Jacobian `D = 175/64` & `sum dS = 0`, and
-    (5) exact projective-monoid block-order invariance across arbitrary tile partitions. -/
+    (3) exact Decoupled-RoPE zero phase-absorption leakage & exact linear key-bias split,
+    (4) exact asymmetric online-softmax drift (`-31/112`) vs Jacobian `D = 175/64` & `sum dS = 0`,
+    (5) common-chart commutative semigroup laws on nonempty tiles (`Z > 0`), and
+    (6) independent-gauge chart transition plus commutative monoid with `empty` identity and
+        normalization guard (`summaryOutputQ empty = none`) over exact rationals `Q`. -/
 theorem master_braided_mla_rope_flash_theorem :
     Q.eq (dotListQ canonicalMlaQ (scaleListQ canonicalMlaLatent canonicalMlaWuk)) ⟨Z.ofNat 217, 19⟩ ∧
     Q.eq ⟨mat2FrobSq (mat2Sub (mat2Mul (rotaryBlock (Z.ofNat 3) (Z.ofNat 4)) ⟨Z.ofNat 2, Z.zero, Z.zero, Z.one⟩)
@@ -1364,10 +1658,25 @@ theorem master_braided_mla_rope_flash_theorem :
     (∀ (T1 T2 T3 : SoftmaxTile),
       Q.eq (tileOutputQ (tileMerge T1 T2)) (tileOutputQ (tileMerge T2 T1)) ∧
       Q.eq (tileOutputQ (tileMerge (tileMerge T1 T2) T3))
-           (tileOutputQ (tileMerge T1 (tileMerge T2 T3)))) := by
+           (tileOutputQ (tileMerge T1 (tileMerge T2 T3)))) ∧
+    (summaryOutputQ SoftmaxSummary.empty = Option.none ∧
+      (∀ (s : SoftmaxSummary),
+        summaryMerge SoftmaxSummary.empty s = s ∧ summaryMerge s SoftmaxSummary.empty = s) ∧
+      (∀ (g1 g2 : Nat) (R1 R2 : SoftmaxTile),
+        Q.eq (tileOutputQ (gaugedMerge ⟨g1, tileScalePos g1 R1⟩ ⟨g2, tileScalePos g2 R2⟩).tile)
+             (tileOutputQ (tileMerge R1 R2))) ∧
+      (∀ (s1 s2 s3 : SoftmaxSummary),
+        summaryOutputEq (summaryMerge s1 s2) (summaryMerge s2 s1) ∧
+        summaryOutputEq (summaryMerge (summaryMerge s1 s2) s3)
+                        (summaryMerge s1 (summaryMerge s2 s3)))) := by
   refine ⟨Q.eq_of_eqBool rfl, Q.eq_of_eqBool rfl, Q.eq_of_eqBool rfl, Q.eq_of_eqBool rfl,
-          online_softmax_arbitrary_len_grad_zero_sum, ?_⟩
-  intro T1 T2 T3
-  exact ⟨online_softmax_monoid_comm T1 T2, online_softmax_monoid_assoc T1 T2 T3⟩
+          online_softmax_arbitrary_len_grad_zero_sum, ?_, ?_⟩
+  · intro T1 T2 T3
+    exact ⟨online_softmax_semigroup_comm T1 T2, online_softmax_semigroup_assoc T1 T2 T3⟩
+  · refine ⟨online_softmax_summary_empty_guard, ?_, online_softmax_gauged_independent_chart_merge, ?_⟩
+    · intro s
+      exact ⟨online_softmax_summary_monoid_left_id s, online_softmax_summary_monoid_right_id s⟩
+    · intro s1 s2 s3
+      exact ⟨online_softmax_summary_monoid_comm s1 s2, online_softmax_summary_monoid_assoc s1 s2 s3⟩
 
 end BraidedMlaRopeFlash

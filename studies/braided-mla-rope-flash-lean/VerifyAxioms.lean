@@ -1,6 +1,6 @@
 import BraidedMlaRopeFlash
 
-/-! Exhaustive `#print axioms` manifest covering all 106 public theorems in `BraidedMlaRopeFlash`. -/
+/-! Exhaustive `#print axioms` manifest covering all 115 public theorems in `BraidedMlaRopeFlash`. -/
 
 #print axioms BraidedMlaRopeFlash.Z.eq_of_eqBool
 #print axioms BraidedMlaRopeFlash.Z.le_of_leBool
@@ -98,9 +98,18 @@ import BraidedMlaRopeFlash
 #print axioms BraidedMlaRopeFlash.tileZ_merge_eq
 #print axioms BraidedMlaRopeFlash.online_softmax_tile_gauge_invariance
 #print axioms BraidedMlaRopeFlash.online_softmax_joint_rescale_invariance
-#print axioms BraidedMlaRopeFlash.online_softmax_monoid_comm
-#print axioms BraidedMlaRopeFlash.online_softmax_monoid_assoc
+#print axioms BraidedMlaRopeFlash.online_softmax_semigroup_comm
+#print axioms BraidedMlaRopeFlash.online_softmax_semigroup_assoc
 #print axioms BraidedMlaRopeFlash.online_softmax_four_tile_tree_invariance
+#print axioms BraidedMlaRopeFlash.online_softmax_gauged_independent_chart_merge
+#print axioms BraidedMlaRopeFlash.online_softmax_gauged_comm
+#print axioms BraidedMlaRopeFlash.online_softmax_gauged_assoc
+#print axioms BraidedMlaRopeFlash.online_softmax_gauged_four_tile_tree_invariance
+#print axioms BraidedMlaRopeFlash.online_softmax_summary_empty_guard
+#print axioms BraidedMlaRopeFlash.online_softmax_summary_monoid_left_id
+#print axioms BraidedMlaRopeFlash.online_softmax_summary_monoid_right_id
+#print axioms BraidedMlaRopeFlash.online_softmax_summary_monoid_comm
+#print axioms BraidedMlaRopeFlash.online_softmax_summary_monoid_assoc
 #print axioms BraidedMlaRopeFlash.online_softmax_asymmetric_drift_identity
 #print axioms BraidedMlaRopeFlash.online_softmax_asymmetric_drift_nonzero
 #print axioms BraidedMlaRopeFlash.online_softmax_phase_amplification_denominator_shrink

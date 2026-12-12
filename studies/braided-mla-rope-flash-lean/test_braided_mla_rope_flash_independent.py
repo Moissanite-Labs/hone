@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-Shared-Code Independent Verifier & 22-Mutant Adversarial Suite for
+"""Zero-Shared-Code Independent Verifier & 25-Mutant Adversarial Suite for
 `studies/braided-mla-rope-flash-lean`.
 
 Imports NOTHING from `verify_braided_mla_rope_flash.py`. Independently models 2D rotary
@@ -7,9 +7,11 @@ phase blocks via rational Gaussian field decomposition `L(z) = gamma * z + delta
 over `Q[i]` (`z = x + i y`: every `2x2` real linear map splits uniquely into `Q[i]`-linear
 conformal part `gamma = ((a + d) + i(c - b)) / 2` and `Q[i]`-antilinear part
 `delta = ((a - d) + i(b + c)) / 2`, where `R(t)` commutes with `L` iff `delta = 0`!),
-validates every MLA, RoPE, and Flash online-softmax certificate field, executes 22
-adversarial R5 mathematical and schema mutants (100% kill rate), and enforces static AST
-and Pure-Init Lean 4.36.0 `[]`-axiom hygiene.
+independently merges gauged tiles via product-gauge alignment `(g_a * g_b, g_b * T_a + g_a * T_b)`
+with an explicit empty identity, validates every MLA, RoPE, and Flash online-softmax certificate
+field across left, right, balanced, and reversed folds, executes 25 adversarial R5 mathematical
+and schema mutants (100% kill rate), and enforces static AST and Pure-Init Lean 4.36.0 `[]`-axiom
+hygiene.
 """
 
 from __future__ import annotations
@@ -147,13 +149,52 @@ def validate_certificate(cert: dict[str, object]) -> None:
 
     pm_recs: list[dict[str, object]] = cert["partition_monoid_records"]  # type: ignore[assignment]
     check(len(pm_recs) >= 3, "Expected >= 3 partition monoid records")
+
+    def prod_gauge_merge(
+        a: tuple[Fraction, Fraction, Fraction] | None,
+        b: tuple[Fraction, Fraction, Fraction] | None,
+    ) -> tuple[Fraction, Fraction, Fraction] | None:
+        if a is None:
+            return b
+        if b is None:
+            return a
+        za, na, ga = a
+        zb, nb, gb = b
+        return (gb * za + ga * zb, gb * na + ga * nb, ga * gb)
+
     for prec in pm_recs:
         tiles = [(parse_q(pair[0]), parse_q(pair[1])) for pair in prec["tiles_z_n"]]  # type: ignore[union-attr]
-        check(len(tiles) >= 4 and all(z > 0 for z, _ in tiles), "Invalid tile Z values")
-        o_tot = sum((n for _, n in tiles), Fraction(0)) / sum((z for z, _ in tiles), Fraction(0))
+        leaf_gauges = [parse_q(g) for g in prec["leaf_gauges"]]  # type: ignore[union-attr]
         check(
-            parse_q(prec["o_full_four_tiles"]) == parse_q(prec["o_balanced_tree"]) == parse_q(prec["o_reversed_order"]) == o_tot,
-            "Monoid tree invariance failed",
+            len(tiles) == len(leaf_gauges) == 4
+            and all(z > 0 for z, _ in tiles)
+            and all(g > 0 for g in leaf_gauges),
+            "Invalid tile Z or gauge values",
+        )
+        o_tot = sum((n for _, n in tiles), Fraction(0)) / sum((z for z, _ in tiles), Fraction(0))
+        leaves = [(g * z, g * n, g) for (z, n), g in zip(tiles, leaf_gauges)]
+        indep_left = prod_gauge_merge(prod_gauge_merge(prod_gauge_merge(leaves[0], leaves[1]), leaves[2]), leaves[3])
+        indep_right = prod_gauge_merge(leaves[0], prod_gauge_merge(leaves[1], prod_gauge_merge(leaves[2], leaves[3])))
+        indep_bal = prod_gauge_merge(prod_gauge_merge(leaves[0], leaves[1]), prod_gauge_merge(leaves[2], leaves[3]))
+        indep_rev = prod_gauge_merge(
+            prod_gauge_merge(prod_gauge_merge(prod_gauge_merge(leaves[3], None), leaves[2]), leaves[1]),
+            leaves[0],
+        )
+        for label, merged in (
+            ("left", indep_left),
+            ("right", indep_right),
+            ("balanced", indep_bal),
+            ("reversed", indep_rev),
+        ):
+            check(merged is not None and merged[1] / merged[0] == o_tot, f"Independent {label} fold mismatch")
+        check(
+            parse_q(prec["o_full_four_tiles"])
+            == parse_q(prec["o_left_fold"])
+            == parse_q(prec["o_right_fold"])
+            == parse_q(prec["o_balanced_tree"])
+            == parse_q(prec["o_reversed_order"])
+            == o_tot,
+            "Gauged monoid fold invariance failed",
         )
         alp = parse_q(prec["asymmetric_alpha"])
         check(0 < alp < 1, "Expected 0 < alpha < 1")
@@ -178,7 +219,7 @@ def reseal(m: dict[str, object]) -> dict[str, object]:
     return m
 
 
-def run_22_adversarial_mutants(base_cert: dict[str, object]) -> dict[str, int]:
+def run_adversarial_mutants(base_cert: dict[str, object]) -> dict[str, int]:
     mutators = []
 
     def add_mut(name: str, fn) -> None:
@@ -206,6 +247,9 @@ def run_22_adversarial_mutants(base_cert: dict[str, object]) -> dict[str, int]:
     add_mut("m20_tamper_family_comm_sq", lambda c: (c["cayley_commutator_family"][2].__setitem__("commutator_frob_sq", "1"), reseal(c)))
     add_mut("m21_break_monoid_tree", lambda c: (c["partition_monoid_records"][0].__setitem__("o_balanced_tree", "0"), reseal(c)))
     add_mut("m22_remove_falsifiers", lambda c: (c.__setitem__("falsifiers", []), reseal(c)))
+    add_mut("m23_break_left_fold_unaligned_17_19", lambda c: (c["partition_monoid_records"][0].__setitem__("o_left_fold", "17/19"), reseal(c)))
+    add_mut("m24_break_right_fold", lambda c: (c["partition_monoid_records"][0].__setitem__("o_right_fold", "1"), reseal(c)))
+    add_mut("m25_break_reversed_fold", lambda c: (c["partition_monoid_records"][0].__setitem__("o_reversed_order", "0"), reseal(c)))
 
     killed = 0
     for name, fn in mutators:
@@ -218,7 +262,7 @@ def run_22_adversarial_mutants(base_cert: dict[str, object]) -> dict[str, int]:
             continue
         raise VerificationError(f"Adversarial mutant SURVIVED: {name}")
 
-    check(killed == len(mutators) == 22, "Unexpected mutant kill count")
+    check(killed == len(mutators) == 25, "Unexpected mutant kill count")
     return {"mutants_killed": killed, "mutants_total": len(mutators)}
 
 
@@ -374,7 +418,7 @@ def main() -> int:
     cert = json.loads(proc.stdout, parse_float=forbid_float)
 
     validate_certificate(cert)
-    m_stats = run_22_adversarial_mutants(cert)
+    m_stats = run_adversarial_mutants(cert)
     h_stats = audit_ast_and_lean_package(study_dir)
 
     summary = {

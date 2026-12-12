@@ -18,7 +18,7 @@ fi
 diff -u axioms_manifest.txt <(printf '%s\n' "$AXIOM_OUT")
 LEAN_NUM_THREADS=1 OMP_NUM_THREADS=1 lake env leanchecker --fresh BraidedMlaRopeFlash
 
-echo "[3/3] Running exact-Q verifier & 22-mutant zero-shared-code suite across 3 isolated Python modes..."
+echo "[3/3] Running exact-Q verifier & 25-mutant zero-shared-code suite across 3 isolated Python modes..."
 PY="${PYTHON:-python3}"
 TMP1="$(mktemp)"
 TMP2="$(mktemp)"

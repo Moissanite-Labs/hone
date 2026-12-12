@@ -11,13 +11,16 @@ Certifies:
    impossibility across distinct key positions `t_1 != t_2`.
 3. Decoupled-RoPE orthogonal content/positional factorization `<q_s, k_t> = <W_UK^T q_s^nope, c_t>
    + <R_s q_s^pe, R_t k_pe>` (`0` phase-absorption leakage across all anisotropic `W_UK` and all
-   token pairs `(s, t)`) plus `0`-bpw linear key-bias split `R_t(W_k h + b_k) = R_t(W_k h) + R_t b_k`.
-4. Flash online-softmax projective tile monoid invariance across arbitrary tile partition trees
-   (`O_full = 25/16`), closed-form asymmetric rescaling drift
+   token pairs `(s, t)`) plus exact linear key-bias split `R_t(W_k h + b_k) = R_t(W_k h) + R_t b_k`.
+4. Flash online-softmax common-chart semigroup (`Z > 0`) and independent-gauge monoid (with explicit
+   empty-tile identity and normalization guard) across left, right, balanced, and reversed partition
+   trees (`O_full = 25/16` canonical two-tile witness; `59/54` first four-tile witness), closed-form
+   asymmetric rescaling drift
      `O_buggy - O_full = ((1 - alpha) * (N_1 Z_2 - N_2 Z_1)) / ((Z_1 + alpha Z_2)(Z_1 + Z_2))`
    (`-31/112` canonical witness at `alpha = 1/2`), tile-1 phase-perturbation amplification factor
    `(Z_1 + Z_2) / (Z_1 + alpha Z_2) = 32/21 > 1`, and exact backward softmax Jacobian
    `D = <dO, O> = 175/64` with zero-sum logit-gradient conservation `sum_i dS_i = 0`.
+   (Exact rational identities over Q, distinct from runtime overhead and IEEE-754 FP equivalence.)
 
 Zero IEEE-754 floats, zero bare asserts, deterministic across `-I -B`, `-I -O -B`, `-I -B -W error`.
 """
@@ -238,6 +241,52 @@ def build_cayley_commutator_family() -> list[dict[str, str]]:
     return records
 
 
+GaugedSummary = tuple[Fraction, Fraction, Fraction] | None
+
+
+def make_gauged_tile(z_ref: Fraction, n_ref: Fraction, gauge: Fraction) -> tuple[Fraction, Fraction, Fraction]:
+    require(z_ref > 0 and gauge > 0, "Nonempty tile requires Z > 0 and gauge > 0")
+    return (gauge * z_ref, gauge * n_ref, gauge)
+
+
+def merge_gauged(
+    a: GaugedSummary,
+    b: GaugedSummary,
+    target_gauge: Fraction | None = None,
+) -> GaugedSummary:
+    """Merge two summaries, aligning both independent subtree gauges into one shared gauge."""
+    if a is None:
+        if b is None or target_gauge is None:
+            return b
+        require(target_gauge > 0, "Target gauge must be positive")
+        zb, nb, gb = b
+        rb = target_gauge / gb
+        return (rb * zb, rb * nb, target_gauge)
+    if b is None:
+        if target_gauge is None:
+            return a
+        require(target_gauge > 0, "Target gauge must be positive")
+        za, na, ga = a
+        ra = target_gauge / ga
+        return (ra * za, ra * na, target_gauge)
+    za, na, ga = a
+    zb, nb, gb = b
+    require(za > 0 and zb > 0 and ga > 0 and gb > 0, "Positive Z and gauge required")
+    g_shared = min(ga, gb) if target_gauge is None else target_gauge
+    require(g_shared > 0, "Shared gauge must be positive")
+    ra = g_shared / ga
+    rb = g_shared / gb
+    return (ra * za + rb * zb, ra * na + rb * nb, g_shared)
+
+
+def summary_output(summary: GaugedSummary) -> Fraction | None:
+    if summary is None:
+        return None
+    z_loc, n_loc, g_loc = summary
+    require(z_loc > 0 and g_loc > 0, "Positive Z and gauge required for normalization")
+    return n_loc / z_loc
+
+
 def build_partition_monoid_and_drift_records() -> list[dict[str, object]]:
     tile_sets = [
         {
@@ -277,25 +326,74 @@ def build_partition_monoid_and_drift_records() -> list[dict[str, object]]:
         scales: list[Fraction] = rec["scales"]  # type: ignore[assignment]
         alpha: Fraction = rec["asymmetric_alpha"]  # type: ignore[assignment]
 
-        # Common reference chart output vs 3 distinct reduction trees + per-tile chart shifts
+        # Direct unpartitioned reference attention output
         z_tot = sum((z for z, _ in tiles), Fraction(0))
         n_tot = sum((n for _, n in tiles), Fraction(0))
         o_full = n_tot / z_tot
 
-        # Left-fold (((T1+T2)+T3)+T4), right-fold (T1+(T2+(T3+T4))), balanced ((T1+T2)+(T3+T4)), reversed
-        def merge(a: tuple[Fraction, Fraction], b: tuple[Fraction, Fraction], g: Fraction) -> tuple[Fraction, Fraction]:
-            return (g * (a[0] + b[0]), g * (a[1] + b[1]))
+        # Express each leaf tile in its own independent local gauge
+        gauged = [make_gauged_tile(z, n, g) for (z, n), g in zip(tiles, scales)]
 
-        t_left = merge(merge(merge(tiles[0], tiles[1], scales[0]), tiles[2], Fraction(1)), tiles[3], scales[1])
-        # Note: in projective online-softmax, when merging two tiles in the same chart, rescaling BOTH by g preserves ratio!
-        o_balanced = (
-            scales[2] * ((scales[0] * (tiles[0][1] + tiles[1][1])) / scales[0] + (scales[1] * (tiles[2][1] + tiles[3][1])) / scales[1])
-        ) / (
-            scales[2] * ((scales[0] * (tiles[0][0] + tiles[1][0])) / scales[0] + (scales[1] * (tiles[2][0] + tiles[3][0])) / scales[1])
+        # Verify empty-summary monoid identity & normalization guard
+        require(summary_output(None) is None, "Empty summary normalization guard violated")
+        require(
+            merge_gauged(None, gauged[0]) == gauged[0] and merge_gauged(gauged[0], None) == gauged[0],
+            "Empty summary two-sided identity violated",
         )
-        o_reversed = sum((n for _, n in reversed(tiles)), Fraction(0)) / sum((z for z, _ in reversed(tiles)), Fraction(0))
-        require(o_balanced == o_full and o_reversed == o_full, "Partition tree invariance violated")
-        _ = t_left
+
+        # Left-fold (((T0 + T1) + T2) + T3) with nontrivial target chart transitions at every merge
+        t_left = merge_gauged(
+            merge_gauged(
+                merge_gauged(gauged[0], gauged[1], target_gauge=scales[0]),
+                gauged[2],
+                target_gauge=Fraction(1),
+            ),
+            gauged[3],
+            target_gauge=scales[1],
+        )
+        # Right-fold (T0 + (T1 + (T2 + T3))) using canonical overflow-free min(g_a, g_b) gauge
+        t_right = merge_gauged(
+            gauged[0],
+            merge_gauged(
+                gauged[1],
+                merge_gauged(gauged[2], gauged[3]),
+            ),
+        )
+        # Balanced tree ((T0 + T1) + (T2 + T3)) with distinct intermediate charts
+        t_balanced = merge_gauged(
+            merge_gauged(gauged[0], gauged[1], target_gauge=scales[2]),
+            merge_gauged(gauged[2], gauged[3], target_gauge=scales[3]),
+            target_gauge=scales[0],
+        )
+        # Reversed fold ((((T3 + empty) + T2) + T1) + T0) exercising empty identity + commutativity
+        t_reversed = merge_gauged(
+            merge_gauged(
+                merge_gauged(merge_gauged(gauged[3], None), gauged[2]),
+                gauged[1],
+            ),
+            gauged[0],
+        )
+
+        o_left = summary_output(t_left)
+        o_right = summary_output(t_right)
+        o_balanced = summary_output(t_balanced)
+        o_reversed = summary_output(t_reversed)
+        require(
+            o_left is not None and o_left == o_full,
+            f"Left-fold gauged merge mismatch: got {o_left}, expected {o_full}",
+        )
+        require(
+            o_right is not None and o_right == o_full,
+            f"Right-fold gauged merge mismatch: got {o_right}, expected {o_full}",
+        )
+        require(
+            o_balanced is not None and o_balanced == o_full,
+            f"Balanced-tree gauged merge mismatch: got {o_balanced}, expected {o_full}",
+        )
+        require(
+            o_reversed is not None and o_reversed == o_full,
+            f"Reversed-order gauged merge mismatch: got {o_reversed}, expected {o_full}",
+        )
 
         # Two-tile asymmetric drift check on first two tiles
         z1, n1 = tiles[0]
@@ -310,7 +408,10 @@ def build_partition_monoid_and_drift_records() -> list[dict[str, object]]:
 
         out.append({
             "tiles_z_n": [[q_str(z), q_str(n)] for z, n in tiles],
+            "leaf_gauges": [q_str(g) for g in scales],
             "o_full_four_tiles": q_str(o_full),
+            "o_left_fold": q_str(o_left),
+            "o_right_fold": q_str(o_right),
             "o_balanced_tree": q_str(o_balanced),
             "o_reversed_order": q_str(o_reversed),
             "asymmetric_alpha": q_str(alpha),
