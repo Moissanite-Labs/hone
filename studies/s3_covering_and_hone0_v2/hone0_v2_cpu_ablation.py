@@ -101,18 +101,24 @@ CHI4_GAIN_MID = 0.5 * (CHI4_GAIN_LO + CHI4_GAIN_HI)
 
 
 # ============================================================================ #
-# 2. Exact Analytical Proof: H5 Improper Scoring Rule Bayes-Optimal KL Bias    #
+# 2. Single-Target Identity & Global-Expectation H5 Surrogate Illustration     #
 # ============================================================================ #
 
-def verify_h5_improper_scoring_theorem(alpha: float = 1.0) -> Dict[str, float]:
-    """Prove numerically on V=8,192 Zipfian conditionals that H5 surprise reweighting
-    (alpha=1.0) has tilted Bayes minimizer q*(y|x) != P(y|x), strictly inflating
-    unweighted held-out LM perplexity even with infinite model capacity, while
-    reducing identically to w == 1.0 on single-target Suite-B sequences (seq_valid=1).
+def illustrate_h5_surrogate_fixed_point(alpha: float = 1.0) -> Dict[str, Any]:
+    """Numerical illustration for a global-expectation fixed-point surrogate on
+    V=8,192 Zipfian conditionals, paired with the exact single-target Suite-B
+    identity (seq_valid=1 => p_bar_i == p_err_{i,t*} => w == 1.0).
+
+    Scope note: the fixed-point loop below uses one global expectation for p_bar
+    and updates q from fixed weighted targets. The implemented training loss
+    (`compute_lm_loss`) instead centres each sequence and renormalises after
+    clipping with weights detached, so this calculation is a numerical
+    illustration for the surrogate rather than an exact Bayes-optimum proof for
+    the implemented rule.
     """
     ranks = np.arange(1, 8193, dtype=np.float64)
     rng = np.random.default_rng(42)
-    # Realistic multi-token LM sequence mixing predictable syntax positions (s~1.7..2.3) and open content slots (s~1.1..1.4)
+    # Multi-position Zipfian toy mixing peaked positions (s~1.7..2.3) and flatter slots (s~1.1..1.4)
     exponents = rng.uniform(1.15, 2.25, size=(256, 1))
     P = 1.0 / (ranks[None, :] ** exponents)
     P /= np.sum(P, axis=1, keepdims=True)
@@ -128,7 +134,7 @@ def verify_h5_improper_scoring_theorem(alpha: float = 1.0) -> Dict[str, float]:
     tilted_ce = float(-np.mean(np.sum(P * np.log(q + 1e-30), axis=1)))
     tilted_ppl = math.exp(tilted_ce)
     kl_nats = tilted_ce - true_ce
-    require(kl_nats > 0.01, f"H5 improper scoring KL inflation must be strictly positive, got {kl_nats}")
+    require(kl_nats > 0.01, f"H5 surrogate fixed-point KL shift must be strictly positive, got {kl_nats}")
 
     # Single-target Suite-B identity: seq_valid == 1 => p_bar_i == p_err_{i, t*} => w == 1.0
     p_err_single = 0.37
@@ -136,13 +142,19 @@ def verify_h5_improper_scoring_theorem(alpha: float = 1.0) -> Dict[str, float]:
     require(abs(w_single - 1.0) == 0.0, "Suite-B single-target weight must equal 1.0 identically")
 
     return {
+        "scope_note": (
+            "Numerical illustration for a global-expectation fixed-point surrogate "
+            "(single global p_bar, fixed weighted targets); not an exact Bayes-optimum "
+            "proof for compute_lm_loss, which centres each sequence and renormalises "
+            "after clipping with weights detached."
+        ),
         "true_entropy_ce_nats": round(true_ce, 6),
         "true_oracle_ppl": round(true_ppl, 4),
-        "h5_alpha1_tilted_ce_nats": round(tilted_ce, 6),
-        "h5_alpha1_tilted_ppl": round(tilted_ppl, 4),
-        "irreducible_kl_bias_nats": round(kl_nats, 6),
-        "irreducible_ppl_inflation_pct": round((tilted_ppl / true_ppl - 1.0) * 100.0, 2),
-        "suite_b_single_target_weight": 1.0,
+        "surrogate_alpha1_tilted_ce_nats": round(tilted_ce, 6),
+        "surrogate_alpha1_tilted_ppl": round(tilted_ppl, 4),
+        "surrogate_kl_shift_nats": round(kl_nats, 6),
+        "surrogate_ppl_shift_pct": round((tilted_ppl / true_ppl - 1.0) * 100.0, 2),
+        "suite_b_single_target_identity_weight": 1.0,
     }
 
 
@@ -525,7 +537,7 @@ def run_ablation(steps: int = 160, seeds: Tuple[int, ...] = (42, 137, 2026)) -> 
     torch.set_num_threads(2)
     repo_root = Path(__file__).resolve().parents[2]
     train_seqs, val_seqs, corpus_meta = load_in_repo_lm_dataset(repo_root, seq_len=32)
-    h5_theorem = verify_h5_improper_scoring_theorem(alpha=1.0)
+    h5_surrogate = illustrate_h5_surrogate_fixed_point(alpha=1.0)
 
     arms: List[Dict[str, Any]] = [
         {
@@ -646,7 +658,7 @@ def run_ablation(steps: int = 160, seeds: Tuple[int, ...] = (42, 137, 2026)) -> 
         "steps_per_seed": steps,
         "seeds": list(seeds),
         "corpus": corpus_meta,
-        "h5_improper_scoring_theorem": h5_theorem,
+        "h5_surrogate_illustration_and_single_target_identity": h5_surrogate,
         "arms": summary,
         "gap_diagnosis_and_closure": {
             "hone0_vs_dense_bf16_ppl_inflation_pct": round((ppl_hone0 / ppl_base - 1.0) * 100.0, 2),

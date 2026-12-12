@@ -44,6 +44,7 @@ private theorem band_right {u v : Bool} (h : (u && v) = true) : v = true := by
   | false => exact Bool.noConfusion h
   | true => exact h
 
+set_option genInjectivity false in
 private inductive NExpr where
   | const : Nat → NExpr
   | var0 : NExpr
@@ -284,6 +285,7 @@ private theorem nexpr_eq_of_poly (v0 v1 v2 v3 : Nat) (e1 e2 : NExpr)
 
 /-! ## Section 2: Explicit 48-Direction F₄ = D₄ ∪ D₄* Codebook & Counterexample Witnesses -/
 
+set_option genInjectivity false in
 /-- Integer codeword (v₁, v₂, v₃, v₄) paired with its exact squared norm d_v ∈ {1, 2, 4}. -/
 structure CodeVec4 where
   v1 : Int
@@ -376,6 +378,7 @@ theorem f4_pell_deep_hole_239_99_99_41 :
 
 /-! ## Section 3: Exact F₄ Voronoi Deep Holes in ℤ[√2] & Universal Global Minimax Theorem -/
 
+set_option genInjectivity false in
 /-- Exact arithmetic in the quadratic integer ring ℤ[√2] = {a + b√2 : a, b ∈ ℤ}. -/
 structure ZSqrt2 where
   a : Int
@@ -1355,6 +1358,7 @@ theorem f4_chamber_exact_minimax_universal (y1 y2 y3 y4 : Nat)
 
 /-! ## Section 4: Enriched S³ Spherical Designs (600-Cell in ℤ[√5] & Nested D₄ Shells) -/
 
+set_option genInjectivity false in
 /-- Exact arithmetic in the golden-ratio quadratic ring ℤ[√5] = {a + b√5 : a, b ∈ ℤ}. -/
 structure ZSqrt5 where
   a : Int
