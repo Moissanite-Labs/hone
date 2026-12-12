@@ -45,10 +45,12 @@ Four candidate mechanisms are proposed as hypotheses to test in the preregistere
    - *Exact single-target identity:* on single-target Suite-B examples (`seq_valid = 1`), $p_{\mathrm{err},it^*} \equiv \bar{p}_i$ identically, so $w \equiv 1.0$ and surprise reweighting is a no-op on Suite B.
    - *Surrogate numerical illustration (not an exact proof for the implemented loss):* `illustrate_h5_surrogate_fixed_point` in `hone0_v2_cpu_ablation.py` iterates $q \propto P \cdot \max(0.1, 1 + \alpha((1 - q) - \bar{p}))$ using a single global expectation $\bar{p}$ and fixed weighted targets, shifting unweighted CE on a `V = 8,192` Zipfian toy. Because the implemented training loss (`compute_lm_loss`) centres each sequence and renormalises after clipping with weights detached, this toy fixed point is a numerical illustration for the surrogate rather than an exact Bayes-optimum proof for the implemented rule.
    - *Scale-2 hypothesis:* turning off surprise reweighting (`alpha = 0.0`) on multi-token LM sequences tests whether the implemented per-sequence detached reweighting contributes to the Scale-2 LM perplexity gap (in the small CPU ablation below, moving from `M1` to `M1 + M2` accounts for `3.24` percentage points of gap closure, from `80.26%` to `83.50%`).
-3. **M3 (Hypothesis — Deadzone-Ternary Zeroing, Unscaled Identity STE, and Post-RoPE Key-Bias Drift):** `0.7 * mean(|w|)` ternary quantisation zeroes `42.27%` of shared-core coordinates while passing an unscaled identity backward Jacobian; replacing deadzone ternary on active core weights with `2.00 bpw` `600-cell+8` shape-gain quantisation, tangent-scale STE, and centred post-RoPE key shifts is proposed to test directional-rank recovery at Scale-2.
+3. **M3 (Hypothesis — Deadzone-Ternary Zeroing and Unscaled Identity STE):** `0.7 * mean(|w|)` ternary quantisation zeroes `42.27%` of shared-core coordinates while passing an unscaled identity backward Jacobian; replacing deadzone ternary on active core weights with `2.00 bpw` `600-cell+8` shape-gain quantisation and tangent-scale STE is proposed to test directional-rank recovery at Scale-2.
 4. **M4 (Hypothesis — Core-vs-Memory Bit Allocation & Iso-Byte L3 Budget):** `49.25%` (`60.16M`) of Scale-2 quantised weights reside in static associative memory receiving `1.8%` learned router weight (`route_mem_w = 0.018`), pitting `61.73M` ternary core weights against `124.7M` unique BF16 baseline weights. Setting `memory_subkeys = 180` (`M = 32,400` ternary slots) funds `2.00 bpw` `600-cell+8` quantisation across all `61,997,056` active core and Woodbury weights while reducing total core+memory footprint to **`21,966,976 B` (`20.949 MiB < 23.821 MiB < 24 MiB L3`)** (exact byte arithmetic).
 
-### Small-Scale 3-Seed CPU Paired Ablation (`seeds = {42, 137, 2026}`, In-Repo Prose, `V = 512` — Motivating Evidence Only)
+### Small-Scale 3-Seed CPU Paired Ablation (`seeds = {42, 137, 2026}`, Pinned Corpus Fixture `corpus_fixture.txt`, `V = 512` — Motivating Evidence Only)
+
+Tokenisation runs strictly against the checked-in immutable fixture `studies/s3_covering_and_hone0_v2/corpus_fixture.txt` (SHA-256 `a46d66f4cf785230f30edb347e890701ace65d011b26b56524e3fd229484e476`, recorded in `hone0_v2_ablation_results.json`) so doc edits on other branches do not shift token counts.
 
 | Arm (`160` steps/seed, `70,340` train / `12,921` held-out tokens) | Core + Mem Bytes | Held-Out Mean PPL (`± std`) | Per-Seed PPL (`42 / 137 / 2026`) | Gap Closed vs Dense BF16 |
 | :--- | :---: | :---: | :---: | :---: |
@@ -56,8 +58,8 @@ Four candidate mechanisms are proposed as hypotheses to test in the preregistere
 | `2_hone0_current_1p67bpw` (`locked out_norm, alpha=1.0, 50:50 mem`) | `37,888 B` | `16.8603 ± 0.0321` | `16.8804 / 16.8150 / 16.8855` | `0.00%` (`+32.88%` PPL gap) |
 | `3_hone0_plus_M1_out_gain` (`unlock per-channel output gain`) | `38,144 B` | `13.5120 ± 0.1540` | `13.5328 / 13.3138 / 13.6893` | `80.26%` |
 | `4_hone0_plus_M1_M2_proper_ce` (`+ alpha=0.0 proper LM scoring`) | `38,144 B` | `13.3770 ± 0.1799` | `13.3688 / 13.1610 / 13.6013` | `83.50%` |
-| `5_hone0_v2_2bpw_core_fullmem` (`+ 2.00 bpw 600-cell+8 core + tangent STE`) | `41,984 B` | `13.0857 ± 0.1087` | `13.1982 / 13.1202 / 12.9387` | `90.48%` |
-| **`6_hone0_v2_isobyte_reallocated` (`-4,096 B` <= `Hone-0`, half static mem)** | **`33,792 B`** | **`13.0862 ± 0.0794`** | **`13.1952 / 13.0553 / 13.0080`** | **`90.47%` (`-10.81%` bytes)** |
+| `5_hone0_v2_2bpw_core_fullmem` (`+ 2.00 bpw 600-cell+8 core + tangent STE`) | `41,984 B` | `13.0850 ± 0.1080` | `13.1959 / 13.1204 / 12.9387` | `90.50%` |
+| **`6_hone0_v2_isobyte_reallocated` (`-4,096 B` <= `Hone-0`, half static mem)** | **`33,792 B`** | **`13.1073 ± 0.0890`** | **`13.2323 / 13.0569 / 13.0327`** | **`89.97%` (`-10.81%` bytes)** |
 
 ---
 

@@ -286,32 +286,46 @@ def exact_hull_minimax(codebook: np.ndarray) -> Tuple[float, int]:
     return min_cos * min_cos, int(len(hull.equations))
 
 
-def cap_and_coxeter_lower_bounds_s3(gamma: float) -> Dict[str, float]:
+def cap_and_coxeter_lower_bounds_s3(gamma: float) -> Dict[str, Any]:
     c0 = math.sqrt(gamma)
     s0 = math.sqrt(1.0 - gamma)
     theta0 = math.acos(c0)
     p_cap = (theta0 - s0 * c0) / math.pi
     cap_lb = 1.0 / p_cap
 
-    ts = np.linspace(1e-7, theta0, 4000)
+    # Exact Schlafli differential integral V_tet(theta0) = 3 * int_0^{theta0} ell(t) d(dih(t)).
+    # Both ell(t) and dih(t) are strictly increasing on [0, theta0], so right/left Riemann sums
+    # rigorously bracket V_tet_lower <= V_tet(theta0) <= V_tet_upper. Using V_tet_upper in the
+    # denominator yields a certified conservative lower bound on C_min = density / p_cap.
+    ts = np.linspace(0.0, theta0, 20001)
     v_dots = np.cos(ts) ** 2 - (1.0 / 3.0) * (np.sin(ts) ** 2)
     ells = np.arccos(np.clip(v_dots, -1.0, 1.0))
     ci = -v_dots / (1.0 + 2.0 * v_dots)
     dihs = math.pi - np.arccos(np.clip(ci, -1.0, 1.0))
-    vol_tet = float(np.sum(1.5 * (ells[:-1] + ells[1:]) * np.diff(dihs)))
+    d_dih = np.diff(dihs)
+    require(bool(np.all(d_dih >= 0.0)) and bool(np.all(np.diff(ells) >= 0.0)), "Schlafli monotonicity failed")
+    vol_tet_lower = float(np.sum(3.0 * ells[:-1] * d_dih))
+    vol_tet_upper = float(np.sum(3.0 * ells[1:] * d_dih))
+    vol_tet_mid = 0.5 * (vol_tet_lower + vol_tet_upper)
     solid_frac = (3.0 * float(dihs[-1]) - math.pi) / (4.0 * math.pi)
     cap_vol = 2.0 * math.pi * (theta0 - s0 * c0)
-    density = (4.0 * solid_frac * cap_vol) / vol_tet
-    coxeter_lb = density / p_cap
-    sym_even_lb = 2 * math.ceil(coxeter_lb / 2.0)
+    density_mid = (4.0 * solid_frac * cap_vol) / vol_tet_mid
+    coxeter_mid = density_mid / p_cap
+    # Certified conservative lower bound (with 1e-11 IEEE-754 safety factor) never overshoots saturation.
+    coxeter_cert_lb = ((4.0 * solid_frac * cap_vol) / (vol_tet_upper * (1.0 + 1e-11))) / p_cap
+    coxeter_cert_ub = ((4.0 * solid_frac * cap_vol) / (vol_tet_lower * (1.0 - 1e-11))) / p_cap
+    require(coxeter_cert_lb <= coxeter_mid <= coxeter_cert_ub, "Coxeter bracket inverted")
+    sym_even_lb = 2 * math.ceil(coxeter_cert_lb / 2.0)
     return {
         "target_cos2": round(gamma, 10),
         "cap_volume_min_C": round(cap_lb, 2),
         "cap_volume_min_bpw": round(math.log2(cap_lb) / 4.0, 4),
-        "coxeter_simplex_density": round(density, 5),
-        "coxeter_simplex_min_C": round(coxeter_lb, 2),
+        "coxeter_simplex_density": round(density_mid, 5),
+        "coxeter_simplex_min_C": round(coxeter_mid, 2),
+        "coxeter_simplex_cert_lb_C": round(coxeter_cert_lb, 6),
+        "coxeter_simplex_cert_ub_C": round(coxeter_cert_ub, 6),
         "coxeter_antipodal_min_C": int(sym_even_lb),
-        "coxeter_simplex_min_bpw": round(math.log2(coxeter_lb) / 4.0, 4),
+        "coxeter_simplex_min_bpw": round(math.log2(coxeter_cert_lb) / 4.0, 4),
     }
 
 
@@ -626,9 +640,14 @@ def run_oracle() -> Dict[str, Any]:
         "target_0p85": cap_and_coxeter_lower_bounds_s3(0.85),
         "target_600cell_exact": cap_and_coxeter_lower_bounds_s3((7.0 + 3.0 * math.sqrt(5.0)) / 16.0),
     }
+    c600_lb = lower_bounds["target_600cell_exact"]
     require(
-        abs(lower_bounds["target_600cell_exact"]["coxeter_simplex_min_C"] - 120.0) < 0.05,
-        "600-cell must saturate Coxeter-Few-Rogers 3-sphere simplex bound at 120.00",
+        c600_lb["coxeter_simplex_cert_lb_C"] <= 120.0 <= c600_lb["coxeter_simplex_cert_ub_C"],
+        "Certified Coxeter bracket must enclose 120.0 at the 600-cell target",
+    )
+    require(
+        c600_lb["coxeter_antipodal_min_C"] == 120,
+        f"600-cell antipodal lower bound must equal 120 at saturation, got {c600_lb['coxeter_antipodal_min_C']}",
     )
 
     e8_and_bytes = audit_scale2_footprints_and_e8()

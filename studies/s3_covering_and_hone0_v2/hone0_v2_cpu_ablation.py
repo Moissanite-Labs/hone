@@ -9,8 +9,8 @@ remedy strictly within Hone-0's quantized byte budget on real in-repository pros
         scoring rule on multi-token LM sequences (`T = 256`), whereas single-target
         algorithmic reasoning (`seq_valid = 1`) sets `w == 1.0` identically.
   - M3: 1D deadzone ternary (`42.3%` zeroed weights) + unscaled identity STE Jacobian
-        mismatch + uncentered post-RoPE key-bias mean drift -> fixed by 2.00-bpw
-        `600-cell+8` shape-gain quantization (`1 KiB` L1 LUT) + tangent-scale STE.
+        mismatch -> tested against 2.00-bpw `600-cell+8` shape-gain quantization
+        (`1 KiB` L1 LUT) + tangent-scale STE.
   - M4: Core-vs-memory bit starvation (`49.25%` of quantized weights in static H1 memory
         receiving `1.8%` router weight) -> fixed at <= Hone-0 bytes by reallocating
         half of static memory slots to upgrade all active shared-core weights to 2.00 bpw.
@@ -162,23 +162,25 @@ def illustrate_h5_surrogate_fixed_point(alpha: float = 1.0) -> Dict[str, Any]:
 # 3. Deterministic Leak-Free In-Repository Word+Byte Tokenizer (V = 512)       #
 # ============================================================================ #
 
-def load_in_repo_lm_dataset(repo_root: Path, seq_len: int = 32) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, int]]:
-    """Build deterministic train/val token tensors from in-repository technical prose.
+PINNED_CORPUS_FILENAME = "corpus_fixture.txt"
+PINNED_CORPUS_SHA256 = "a46d66f4cf785230f30edb347e890701ace65d011b26b56524e3fd229484e476"
+
+
+def load_in_repo_lm_dataset(study_dir: Path, seq_len: int = 32) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, Any]]:
+    """Build deterministic train/val token tensors from the pinned immutable prose fixture.
     Vocabulary (256 raw bytes + 256 top word tokens = 512) is fitted strictly on the
     85% training prefix so zero validation statistics leak into tokenization.
     """
-    candidates = [
-        repo_root / "README.md",
-        repo_root / "docs" / "ARCHITECTURE.md",
-        repo_root / "docs" / "COMPUTE_ROADMAP.md",
-        repo_root / "docs" / "PREREGISTRATION.md",
-    ]
-    chunks: List[str] = []
-    for p in candidates:
-        if p.is_file():
-            chunks.append(p.read_text(encoding="utf-8"))
-    raw_text = "\n\n".join(chunks)
-    require(len(raw_text) >= 40000, f"Expected >=40 KB of in-repo prose, found {len(raw_text)} B")
+    fixture_path = study_dir / PINNED_CORPUS_FILENAME
+    require(fixture_path.is_file(), f"Missing pinned corpus fixture: {fixture_path}")
+    raw_bytes = fixture_path.read_bytes()
+    corpus_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    require(
+        corpus_sha256 == PINNED_CORPUS_SHA256,
+        f"Pinned corpus digest mismatch: {corpus_sha256} != {PINNED_CORPUS_SHA256}",
+    )
+    raw_text = raw_bytes.decode("utf-8")
+    require(len(raw_text) >= 40000, f"Expected >=40 KB of pinned prose, found {len(raw_text)} B")
 
     split_char = int(len(raw_text) * 0.85)
     train_txt = raw_text[:split_char]
@@ -222,6 +224,8 @@ def load_in_repo_lm_dataset(repo_root: Path, seq_len: int = 32) -> Tuple[torch.T
     tr_t = torch.tensor(tr_seqs, dtype=torch.long)
     va_t = torch.tensor(va_seqs, dtype=torch.long)
     meta = {
+        "corpus_fixture": f"studies/s3_covering_and_hone0_v2/{PINNED_CORPUS_FILENAME}",
+        "corpus_sha256": corpus_sha256,
         "vocab_size": 512,
         "seq_len": seq_len,
         "train_tokens": len(tr_ids),
@@ -359,7 +363,6 @@ class AblationHoneLM(nn.Module):
         mem_quant: str = "ternary_hone0",
         unlock_out_gain: bool = False,
         tangent_ste: bool = False,
-        canonicalize_post_rope_k: bool = False,
         is_dense_baseline: bool = False,
     ) -> None:
         super().__init__()
@@ -369,7 +372,6 @@ class AblationHoneLM(nn.Module):
         self.head_dim = d_model // 4
         self.k_steps = 1 if is_dense_baseline else k_steps
         self.is_dense_baseline = is_dense_baseline
-        self.canonicalize_post_rope_k = canonicalize_post_rope_k
 
         t = torch.arange(max_seq_len, dtype=torch.float32)
         inv_f = 1.0 / (10000.0 ** (torch.arange(0, self.head_dim, 2, dtype=torch.float32) / self.head_dim))
@@ -438,8 +440,6 @@ class AblationHoneLM(nn.Module):
                 if self.k_bias is not None:
                     kb = self.k_bias.view(1, self.n_heads, 1, self.head_dim).expand(1, self.n_heads, T, self.head_dim)
                     kb_rot = apply_rope(kb, self.cos_cache, self.sin_cache)
-                    if self.canonicalize_post_rope_k:
-                        kb_rot = kb_rot - kb_rot.mean(dim=2, keepdim=True)
                     kr = kr + kb_rot
                 v = blk["wv"](hn).view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
                 ao = F.scaled_dot_product_attention(q, kr, v, is_causal=True).transpose(1, 2).reshape(B, T, self.d_model)
@@ -535,8 +535,8 @@ def train_and_eval_arm(
 
 def run_ablation(steps: int = 160, seeds: Tuple[int, ...] = (42, 137, 2026)) -> Dict[str, Any]:
     torch.set_num_threads(2)
-    repo_root = Path(__file__).resolve().parents[2]
-    train_seqs, val_seqs, corpus_meta = load_in_repo_lm_dataset(repo_root, seq_len=32)
+    study_dir = Path(__file__).resolve().parent
+    train_seqs, val_seqs, corpus_meta = load_in_repo_lm_dataset(study_dir, seq_len=32)
     h5_surrogate = illustrate_h5_surrogate_fixed_point(alpha=1.0)
 
     arms: List[Dict[str, Any]] = [
@@ -554,7 +554,7 @@ def run_ablation(steps: int = 160, seeds: Tuple[int, ...] = (42, 137, 2026)) -> 
             "model_kwargs": {
                 "n_layers": 2, "k_steps": 2, "d_ff": 128, "mem_slots": 1280,
                 "core_quant": "ternary_hone0", "mem_quant": "ternary_hone0",
-                "unlock_out_gain": False, "tangent_ste": False, "canonicalize_post_rope_k": False,
+                "unlock_out_gain": False, "tangent_ste": False,
             },
         },
         {
@@ -563,7 +563,7 @@ def run_ablation(steps: int = 160, seeds: Tuple[int, ...] = (42, 137, 2026)) -> 
             "model_kwargs": {
                 "n_layers": 2, "k_steps": 2, "d_ff": 128, "mem_slots": 1280,
                 "core_quant": "ternary_hone0", "mem_quant": "ternary_hone0",
-                "unlock_out_gain": True, "tangent_ste": False, "canonicalize_post_rope_k": False,
+                "unlock_out_gain": True, "tangent_ste": False,
             },
         },
         {
@@ -572,7 +572,7 @@ def run_ablation(steps: int = 160, seeds: Tuple[int, ...] = (42, 137, 2026)) -> 
             "model_kwargs": {
                 "n_layers": 2, "k_steps": 2, "d_ff": 128, "mem_slots": 1280,
                 "core_quant": "ternary_hone0", "mem_quant": "ternary_hone0",
-                "unlock_out_gain": True, "tangent_ste": False, "canonicalize_post_rope_k": False,
+                "unlock_out_gain": True, "tangent_ste": False,
             },
         },
         {
@@ -581,7 +581,7 @@ def run_ablation(steps: int = 160, seeds: Tuple[int, ...] = (42, 137, 2026)) -> 
             "model_kwargs": {
                 "n_layers": 2, "k_steps": 2, "d_ff": 128, "mem_slots": 1280,
                 "core_quant": "cell600_2bpw", "mem_quant": "ternary_hone0",
-                "unlock_out_gain": True, "tangent_ste": True, "canonicalize_post_rope_k": True,
+                "unlock_out_gain": True, "tangent_ste": True,
             },
         },
         {
@@ -590,7 +590,7 @@ def run_ablation(steps: int = 160, seeds: Tuple[int, ...] = (42, 137, 2026)) -> 
             "model_kwargs": {
                 "n_layers": 2, "k_steps": 2, "d_ff": 128, "mem_slots": 640,
                 "core_quant": "cell600_2bpw", "mem_quant": "ternary_hone0",
-                "unlock_out_gain": True, "tangent_ste": True, "canonicalize_post_rope_k": True,
+                "unlock_out_gain": True, "tangent_ste": True,
             },
         },
     ]
@@ -639,7 +639,7 @@ def run_ablation(steps: int = 160, seeds: Tuple[int, ...] = (42, 137, 2026)) -> 
             "remedy_A_hone0_v2_isobyte_l3": (
                 "S=180 (M=32,400 ternary memory slots) + 2.00-bpw 600-cell+8 shape-gain on all 61,997,056 "
                 "core+Woodbury weights + learnable per-channel out_norm gain + proper CE (alpha=0.0 on LM) "
-                "+ tangent-scale STE + centered post-RoPE k_bias = 21,966,976 B (20.949 MiB < 23.821 MiB < 24 MiB L3)"
+                "+ tangent-scale STE = 21,966,976 B (20.949 MiB < 23.821 MiB < 24 MiB L3)"
             ),
             "remedy_B_hone0_v2_full_2bpw": (
                 "Full M=65,536 memory + 2.00-bpw 600-cell+8 / E8-Ball-65536 across all 122,159,104 weights "

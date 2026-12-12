@@ -46,29 +46,31 @@
     },
     "5_hone0_v2_2bpw_core_fullmem": {
       "core_and_mem_bytes": 41984,
-      "mean_val_ce": 2.57148,
-      "mean_val_ppl": 13.0857,
+      "mean_val_ce": 2.57143,
+      "mean_val_ppl": 13.085,
       "per_seed_ppl": {
-        "137": 13.1202,
+        "137": 13.1204,
         "2026": 12.9387,
-        "42": 13.1982
+        "42": 13.1959
       },
-      "std_val_ppl": 0.1087
+      "std_val_ppl": 0.108
     },
     "6_hone0_v2_isobyte_reallocated": {
       "core_and_mem_bytes": 33792,
-      "mean_val_ce": 2.57154,
-      "mean_val_ppl": 13.0862,
+      "mean_val_ce": 2.57315,
+      "mean_val_ppl": 13.1073,
       "per_seed_ppl": {
-        "137": 13.0553,
-        "2026": 13.008,
-        "42": 13.1952
+        "137": 13.0569,
+        "2026": 13.0327,
+        "42": 13.2323
       },
-      "std_val_ppl": 0.0794
+      "std_val_ppl": 0.089
     }
   },
-  "certificate_sha256": "f5d1514576902ba84f2c22d709d4a3141e7fdcd4fae79b526fd90cfa4e939b7f",
+  "certificate_sha256": "cb905ab2c81514bc32baf6d64875a15d8c2c53bea90f10e86874f6d11ae86afd",
   "corpus": {
+    "corpus_fixture": "studies/s3_covering_and_hone0_v2/corpus_fixture.txt",
+    "corpus_sha256": "a46d66f4cf785230f30edb347e890701ace65d011b26b56524e3fd229484e476",
     "seq_len": 32,
     "train_tokens": 70340,
     "train_windows": 4395,
@@ -77,8 +79,8 @@
     "vocab_size": 512
   },
   "gap_diagnosis_and_closure": {
-    "hone0_v2_full2bpw_gap_closure_pct": 90.48,
-    "hone0_v2_isobyte_gap_closure_pct": 90.47,
+    "hone0_v2_full2bpw_gap_closure_pct": 90.5,
+    "hone0_v2_isobyte_gap_closure_pct": 89.97,
     "hone0_v2_isobyte_vs_hone0_byte_delta": -4096,
     "hone0_vs_dense_bf16_ppl_inflation_pct": 32.88
   },
@@ -96,7 +98,7 @@
     "arms": {
       "control_dense_bf16": "12-layer BaselineTransformer (258.5 MiB BF16, tuned cosine LR & weight decay)",
       "null_hone0_current": "Hone-0 Scale-2 ternary (24,978,368 B = 23.821 MiB core, alpha=1.0, locked out_norm)",
-      "remedy_A_hone0_v2_isobyte_l3": "S=180 (M=32,400 ternary memory slots) + 2.00-bpw 600-cell+8 shape-gain on all 61,997,056 core+Woodbury weights + learnable per-channel out_norm gain + proper CE (alpha=0.0 on LM) + tangent-scale STE + centered post-RoPE k_bias = 21,966,976 B (20.949 MiB < 23.821 MiB < 24 MiB L3)",
+      "remedy_A_hone0_v2_isobyte_l3": "S=180 (M=32,400 ternary memory slots) + 2.00-bpw 600-cell+8 shape-gain on all 61,997,056 core+Woodbury weights + learnable per-channel out_norm gain + proper CE (alpha=0.0 on LM) + tangent-scale STE = 21,966,976 B (20.949 MiB < 23.821 MiB < 24 MiB L3)",
       "remedy_B_hone0_v2_full_2bpw": "Full M=65,536 memory + 2.00-bpw 600-cell+8 / E8-Ball-65536 across all 122,159,104 weights (unpadded 31,018,752 B = 29.582 MiB core; 35,485,584 B = 33.842 MiB w/ 4-bit emb)"
     },
     "batch_tokens_per_step": 65536,

@@ -9,7 +9,7 @@
     "f4_witness_2110_cos2_exact": "3/4",
     "f4_witness_2110_cos2_float": 0.75
   },
-  "certificate_sha256": "7cd50a32d4c59969cab5b13fd1640b0c0bb8dd10def7e0797d9a7ce0ea812bee",
+  "certificate_sha256": "c6ad332ee2412f330d106394f1ca7ade313f0b9e37e001a4725606368769fcb6",
   "e8_shaping_constants": {
     "G_E8_exact": "929/12960",
     "G_Z8_exact": "1/12",
@@ -101,6 +101,8 @@
       "cap_volume_min_C": 53.5,
       "cap_volume_min_bpw": 1.4353,
       "coxeter_antipodal_min_C": 78,
+      "coxeter_simplex_cert_lb_C": 77.539824,
+      "coxeter_simplex_cert_ub_C": 77.54545,
       "coxeter_simplex_density": 1.44951,
       "coxeter_simplex_min_C": 77.54,
       "coxeter_simplex_min_bpw": 1.5692,
@@ -110,6 +112,8 @@
       "cap_volume_min_C": 77.33,
       "cap_volume_min_bpw": 1.5682,
       "coxeter_antipodal_min_C": 112,
+      "coxeter_simplex_cert_lb_C": 111.767522,
+      "coxeter_simplex_cert_ub_C": 111.775694,
       "coxeter_simplex_density": 1.44546,
       "coxeter_simplex_min_C": 111.77,
       "coxeter_simplex_min_bpw": 1.7011,
@@ -118,7 +122,9 @@
     "target_600cell_exact": {
       "cap_volume_min_C": 83.06,
       "cap_volume_min_bpw": 1.594,
-      "coxeter_antipodal_min_C": 122,
+      "coxeter_antipodal_min_C": 120,
+      "coxeter_simplex_cert_lb_C": 119.995608,
+      "coxeter_simplex_cert_ub_C": 120.004393,
       "coxeter_simplex_density": 1.4448,
       "coxeter_simplex_min_C": 120.0,
       "coxeter_simplex_min_bpw": 1.7267,
