@@ -177,6 +177,7 @@ class GaugeQuantLinear(GaugeSphereLinear):
         per_channel_scale: bool = True,
         init_scale: float = 1.0,
         eps: float = 1e-8,
+        spectral_bound: float = 0.0,
     ) -> None:
         super().__init__(
             in_features=in_features,
@@ -193,6 +194,7 @@ class GaugeQuantLinear(GaugeSphereLinear):
         self.use_wishart_quant = use_wishart_quant
         self.wishart_a_rel = wishart_a_rel
         self.ema_decay = ema_decay
+        self.spectral_bound = float(spectral_bound)
 
         self.register_buffer("act_sq_ema", torch.ones(in_features, dtype=torch.float32))
         self.register_buffer("cb_q2", torch.tensor(CODEBOOK_Q2, dtype=torch.float32), persistent=False)
@@ -268,10 +270,29 @@ class GaugeQuantLinear(GaugeSphereLinear):
                 out["row_scale"] = total_scale.detach().cpu().float().numpy().reshape(-1).copy()
             return out
 
+    def _apply_spectral_bound(self, w_eff: torch.Tensor) -> torch.Tensor:
+        """Exact largest-singular-value cap guaranteeing ||W||_2 <= spectral_bound."""
+        if self.spectral_bound <= 0.0:
+            return w_eff
+        wf = w_eff.float()
+        with torch.no_grad():
+            u_mat, s_vals, vh_mat = torch.linalg.svd(wf.detach(), full_matrices=False)
+            s_exact = s_vals[0]
+            u1 = u_mat[:, 0]
+            v1 = vh_mat[0, :]
+        sigma_rayleigh = torch.dot(u1, torch.mv(wf, v1)).abs()
+        # Forward value uses the exact largest singular value s_exact while preserving
+        # the exact operator-norm subgradient u1 v1^T (finite even for zero or degenerate spectra).
+        sigma = sigma_rayleigh + (s_exact - sigma_rayleigh).detach()
+        scale = torch.clamp(sigma / float(self.spectral_bound), min=1.0)
+        return (wf / scale).to(w_eff.dtype)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # Quantise using the prior-step curvature EMA BEFORE recording current-batch statistics
         # so train-mode logits at position t have zero dependence on future tokens t' > t or other batch rows.
         w_eff, _, _ = self._quantized_weight_and_codes()
+        if self.spectral_bound > 0.0:
+            w_eff = self._apply_spectral_bound(w_eff)
         w_eff = w_eff.to(x.dtype)
         b = self.bias.to(x.dtype) if self.bias is not None else None
         out = F.linear(x, w_eff, b)

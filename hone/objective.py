@@ -91,7 +91,7 @@ def compute_hone_loss(
         if "expected_steps" in aux:
             exp_steps = aux["expected_steps"].float()
             mean_steps = (exp_steps * valid_f).sum() / total_valid
-            if cfg.adaptive_depth and cfg.ponder_loss_weight > 0.0:
+            if cfg.adaptive_depth and (not cfg.contractive_implicit) and cfg.ponder_loss_weight > 0.0:
                 # Anchor batch mean depth near k_target while leaving cross-token allocation free
                 budget_err = (mean_steps - float(cfg.k_target)).pow(2)
                 # Tiny efficiency pressure toward lower depth when accuracy is saturated
@@ -100,8 +100,9 @@ def compute_hone_loss(
         if "residual_norms" in aux and cfg.contraction_loss_weight > 0.0:
             r_norms = aux["residual_norms"].float()  # [B, T, K]
             if r_norms.shape[-1] >= 2:
-                # Encourage contractive trajectories r_k <= 0.95 * r_{k-1}
-                growth = F.relu(r_norms[..., 1:] - 0.95 * r_norms[..., :-1])
+                # Encourage contractive trajectories r_k <= target_q * r_{k-1}
+                target_q = min(0.95, float(cfg.contractive_gamma)) if cfg.contractive_implicit else 0.95
+                growth = F.relu(r_norms[..., 1:] - target_q * r_norms[..., :-1])
                 contraction_loss = cfg.contraction_loss_weight * (
                     (growth.mean(dim=-1) * valid_f).sum() / total_valid
                 )

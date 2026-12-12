@@ -9,12 +9,14 @@ Zero bare `assert` statements so behavior is identical across:
 from __future__ import annotations
 
 import json
+import math
 import os
 import resource
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 import zlib
 from pathlib import Path
@@ -44,7 +46,7 @@ import torch.nn.functional as F
 _POST_TORCH_HWM_MIB = _vmhwm_mib()
 
 from benchmarks.bench_c11_cpu import run_bank_benchmark, verify_c11_bit_parity
-from benchmarks.datasets import AlgorithmicMultiTaskGenerator, make_synthetic_lm_streams
+from benchmarks.datasets import AlgorithmicMultiTaskGenerator, LongRangeMultiHopGenerator, make_synthetic_lm_streams
 from benchmarks.train_ablation import build_ablation_arms, run_h7_plasticity_experiment
 from hone import (
     BaselineTransformer,
@@ -53,7 +55,9 @@ from hone import (
     DecoupledAssociativeMemory,
     GaugeQuantLinear,
     GaugeSphereLinear,
+    HoneCpuSramRuntime,
     HoneModel,
+    load_hone_sram_into_model,
     HoneSRAMKernel,
     KeyBiasGauge,
     MatchedDenseFFNNull,
@@ -64,15 +68,18 @@ from hone import (
     SphereRMSNorm,
     WoodburyCausalContextLayer,
     WoodburyContextCompiler,
+    analytical_profile_from_config,
     apply_rope,
     attach_wishart_adapters,
     collect_anchor_grams,
     compute_hone_loss,
     compute_model_profile,
     compute_pullback_projector,
+    export_hone_sram_package,
     export_wishart_skill_patch,
     make_scale0_cpu_config,
     make_scale1_gpu_config,
+    make_scale2_gpu_config,
     project_linear_conservation,
     verify_wishart_skill_patch,
 )
@@ -242,16 +249,27 @@ def test_wheel_packages_c_kernel_outside_checkout() -> None:
             zf.extractall(site_dir)
         # Import strictly from the unpacked wheel outside the repo checkout and construct HoneSRAMKernel()
         probe = (
-            "import sys, numpy as np\n"
+            "import importlib.util, sys, numpy as np\n"
             f"sys.path.insert(0, {str(site_dir)!r})\n"
+            # First test PyTorch-free standalone hone/export_sram.py from the unpacked wheel
+            f"spec = importlib.util.spec_from_file_location('hone_export_sram_wheel', {str(site_dir / 'hone' / 'export_sram.py')!r})\n"
+            "exp_mod = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(exp_mod)\n"
+            "assert 'torch' not in sys.modules, 'standalone export_sram imported torch'\n"
+            "lib_sa = exp_mod.load_c11_sram_lib(force_rebuild=True)\n"
+            "assert 'torch' not in sys.modules, 'load_c11_sram_lib imported torch'\n"
+            "q = np.array([[1, -1, 0, 1, -1, 1, 0, -1]], dtype=np.int8)\n"
+            "p_sa = exp_mod.pack_ternary_5_np(q, lib=lib_sa)\n"
+            # Then test full hone package HoneSRAMKernel
             "import hone\n"
             "from hone.quant_sram import HoneSRAMKernel\n"
             f"assert str(hone.__file__).startswith({str(site_dir)!r}), hone.__file__\n"
             "k = HoneSRAMKernel(force_rebuild=True)\n"
-            "q = np.array([[1, -1, 0, 1, -1, 1, 0, -1]], dtype=np.int8)\n"
             "s = np.array([0.5], dtype=np.float32)\n"
             "x = np.arange(1, 9, dtype=np.float32)\n"
-            "y = k.ternary_matvec(k.pack_ternary_5(q), s, x, 8)\n"
+            "p_k = k.pack_ternary_5(q)\n"
+            "assert np.array_equal(p_sa, p_k)\n"
+            "y = k.ternary_matvec(p_k, s, x, 8)\n"
             "ref = (q.astype(np.float32) @ x) * s\n"
             "assert np.allclose(y, ref, atol=1e-6), (y, ref)\n"
         )
@@ -684,6 +702,304 @@ def test_h8_woodbury_context_compiler_and_phase2_hooks() -> None:
     _check(g_err < 1e-12, f"H10 DataGaugeQuotient sign/scale invariance violated: err={g_err}")
 
 
+def test_h14a_contractive_steelman() -> None:
+    """Verify H14a-Contractive Banach contraction ratio q<1, finite embedding/block grads, and early exit."""
+    torch.manual_seed(14)
+    cfg = make_scale0_cpu_config(
+        contractive_implicit=True,
+        contractive_gamma=0.75,
+        contractive_damping=0.80,
+        contractive_spectral_norm=True,
+        contractive_spec_bound=2.5,
+        phantom_grad_steps=1,
+    )
+    model = HoneModel(cfg)
+    x = torch.randint(0, cfg.vocab_size, (3, 24))
+    y = torch.randint(0, cfg.vocab_size, (3, 24))
+    model.train()
+    logits, aux = model(x)
+    loss, _ = compute_hone_loss(logits, y, aux, cfg)
+    loss.backward()
+
+    _check(torch.isfinite(loss).item(), "H14a-Contractive non-finite loss")
+    _check(model.tok_emb.weight.grad is not None and float(model.tok_emb.weight.grad.abs().sum().item()) > 0.0,
+           "H14a-Contractive zero tok_emb grad")
+    _check(model.core.blocks[0].attn.wq.weight.grad is not None and float(model.core.blocks[0].attn.wq.weight.grad.abs().sum().item()) > 0.0,
+           "H14a-Contractive zero block grad")
+    q_mean = float(aux["mean_contraction_q"].item())
+    _check(0.0 < q_mean < 1.0, f"H14a-Contractive failed Banach contraction q<1: q={q_mean}")
+    r_norms = aux["residual_norms"].detach().float()
+    _check(float(r_norms[..., -1].mean().item()) < float(r_norms[..., 0].mean().item()),
+           "H14a-Contractive residual norms did not decay across steps")
+
+    # Verify exact singular-value spectral norm bound holds strictly on bounded linear layer
+    lin = model.core.blocks[0].attn.wo
+    w_eff = lin._apply_spectral_bound(lin._quantized_weight_and_codes()[0]).detach().float()
+    s_max = float(torch.linalg.svdvals(w_eff)[0].item())
+    _check(s_max <= cfg.contractive_spec_bound + 1e-5, f"Spectral bound violated: sigma={s_max}")
+
+    # Adversarial exact spectral-cap checks: spike, rotated nonnormal, degenerate identity, and zero matrix
+    cap = 1.25
+    adv_lin = GaugeQuantLinear(16, 16, gauge_mode="euclidean", quant_mode="none", spectral_bound=cap)
+    q_orth, _ = torch.linalg.qr(torch.randn(16, 16))
+    nonnormal = q_orth @ torch.triu(torch.full((16, 16), 0.75)) @ q_orth.t()
+    spike = torch.diag(torch.tensor([0.1] * 15 + [15.0]))
+    degen = 5.0 * torch.eye(16)
+    zeros = torch.zeros(16, 16)
+    for label, mat in (("spike", spike), ("nonnormal", nonnormal), ("degenerate", degen), ("zeros", zeros)):
+        with torch.no_grad():
+            adv_lin.weight.copy_(mat)
+        for train_mode in (False, True):
+            adv_lin.train(train_mode)
+            w_cap = adv_lin._apply_spectral_bound(adv_lin.effective_weight())
+            sv = float(torch.linalg.svdvals(w_cap.detach().float())[0].item())
+            _check(sv <= cap + 1e-5, f"Exact spectral cap violated on {label} (train={train_mode}): sigma={sv}")
+            if train_mode:
+                adv_lin.zero_grad(set_to_none=True)
+                y_adv = adv_lin(torch.randn(2, 16))
+                y_adv.pow(2).mean().backward()
+                _check(
+                    adv_lin.weight.grad is not None and torch.isfinite(adv_lin.weight.grad).all().item(),
+                    f"Non-finite gradient under exact spectral cap for {label}",
+                )
+
+    # Verify JVP/VJP J^T J operator 2-norm estimator recovers true ||J||_2 on nonnormal matrices
+    from benchmarks.run_phase1_h14a import estimate_contractive_diagnostics, estimate_jacobian_operator_2norm
+
+    a_2d = torch.tensor([[0.0, 2.12], [0.14, 0.0]], dtype=torch.float32)
+    est_2d = estimate_jacobian_operator_2norm(lambda z: a_2d @ z, torch.zeros(2), power_iters=15, seed=7)
+    _check(abs(est_2d - 2.12) < 1e-4, f"2D nonnormal operator 2-norm wrong: got {est_2d}, expected 2.12")
+
+    q2, _ = torch.linalg.qr(torch.tensor([[1.0, 2.0], [-2.0, 1.0]], dtype=torch.float32))
+    b_2d = q2 @ torch.tensor([[0.55, 1.9], [0.0, 0.55]], dtype=torch.float32) @ q2.t()
+    true_b = float(torch.linalg.svdvals(b_2d)[0].item())
+    est_b = estimate_jacobian_operator_2norm(lambda z: b_2d @ z, torch.zeros(2), power_iters=20, seed=11)
+    _check(abs(est_b - true_b) < 1e-3, f"Rotated nonnormal operator 2-norm wrong: got {est_b}, expected {true_b}")
+
+    # Verify JVP/VJP diagnostic executes cleanly on HoneModel._apply_contractive_step
+    diag = estimate_contractive_diagnostics(model, [(x, y)], use_amp=False, power_iters=8)
+    op2 = float(diag["jacobian_operator_2norm_est"])
+    _check(math.isfinite(op2) and op2 > 0.0, f"Invalid model Jacobian operator 2-norm estimate: {op2}")
+
+    # Eval early-exit check
+    model.eval()
+    with torch.no_grad():
+        logits_ee, aux_ee = model(x, early_exit_eval=True)
+    _check(torch.isfinite(logits_ee).all().item(), "H14a-Contractive eval early-exit non-finite")
+    _check(1.0 <= float(aux_ee["mean_steps"].item()) <= float(cfg.k_max), "H14a-Contractive eval steps out of range")
+    _check(1.0 <= float(aux_ee["executed_steps"].item()) <= float(cfg.k_max), "H14a-Contractive eval executed_steps out of range")
+
+
+def test_scale2_braided_accounting_and_long_range_gen() -> None:
+    """Verify Scale-2 (~131M) analytical iso-param/iso-FLOP parity (<3%) & L=256 multi-hop generator."""
+    cfg2 = make_scale2_gpu_config()
+    _check(not cfg2.contractive_implicit, "Scale-2 must exclude falsified H14a contractive implicit loop")
+    _check(
+        cfg2.use_woodbury_context and cfg2.use_butterfly_step_mixer and cfg2.use_hierarchical_routing
+        and cfg2.delta_sparse_mode and cfg2.use_proximal_projection and cfg2.quantize_memory_values,
+        "Scale-2 must braid all verified Scale-1 winners",
+    )
+    p_base = analytical_profile_from_config(cfg2, "baseline")
+    p_hone = analytical_profile_from_config(cfg2, "hone")
+    param_gap = abs(p_base["total_params"] - p_hone["total_params"]) / float(p_base["total_params"])
+    flop_gap = abs(p_base["non_emb_flops_per_tok"] - p_hone["non_emb_flops_per_tok"]) / float(p_base["non_emb_flops_per_tok"])
+    _check(100_000_000 <= p_hone["total_params"] <= 150_000_000, f"Scale-2 params out of 100M-150M band: {p_hone['total_params']}")
+    _check(param_gap < 0.03, f"Scale-2 iso-param gap >= 3%: base={p_base['total_params']} hone={p_hone['total_params']}")
+    _check(flop_gap < 0.05, f"Scale-2 iso-FLOP gap >= 5%: base={p_base['non_emb_flops_per_tok']} hone={p_hone['non_emb_flops_per_tok']}")
+
+    gen = LongRangeMultiHopGenerator(seq_len=256, kb_seed=2026)
+    rng = np.random.default_rng(7)
+    b_anc = gen.sample_anchor_batch(12, rng, torch.device("cpu"))
+    b_sb = gen.sample_skillb_batch(6, rng, torch.device("cpu"))
+    _check(b_anc.input_ids.shape == (12, 256) and b_anc.targets.shape == (12, 256), "L=256 anchor shape mismatch")
+    _check(set(b_anc.task_ids.tolist()) == {1, 2, 3, 4, 5}, f"Missing anchor task IDs: {set(b_anc.task_ids.tolist())}")
+    _check(set(b_sb.task_ids.tolist()) == {6}, f"Unexpected Skill-B task IDs: {set(b_sb.task_ids.tolist())}")
+    _check(int(b_anc.input_ids.max().item()) < 256 and int(b_anc.answer_pos.max().item()) < 256, "Token/pos out of bounds")
+
+
+def test_sram_export_c11_parity_and_hotswap() -> None:
+    """Verify full braided Hone-0 SRAM export, exact C11 machine-epsilon parity, & <100ms Wishart hot-swap."""
+    torch.manual_seed(22)
+    cfg = make_scale0_cpu_config(
+        quant_mode="ternary",
+        memory_heads=2,
+        quantize_memory_values=True,
+        use_woodbury_context=True,
+        use_butterfly_step_mixer=True,
+        use_hierarchical_routing=True,
+        delta_sparse_mode=True,
+        use_proximal_projection=True,
+        proximal_constraint="typed_sphere",
+        proximal_groups=4,
+    )
+    model = HoneModel(cfg)
+    model.eval()
+    sample_ids = torch.randint(0, cfg.vocab_size, (1, 4))
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        stage = Path(tmpdir)
+        manifest = export_hone_sram_package(model, stage, sample_ids)
+        _check(len(manifest["binary_sha256"]) == 64, "Invalid binary SHA-256")
+        rt = HoneCpuSramRuntime(stage)
+
+        # Verify exact layer-wise C11 parity + end-to-end prefix parity against exported PyTorch reference
+        ref = np.load(stage / manifest["parity_file"])
+        max_layer_err = 0.0
+        n_probed = 0
+        for pk in ref.files:
+            if not pk.startswith("probe_x__"):
+                continue
+            suffix = pk[len("probe_x__"):]
+            lname = suffix.replace("__", ".")
+            y_c11 = rt.c11_linear(lname, ref[pk])
+            err = float(np.max(np.abs(y_c11 - ref[f"probe_y__{suffix}"])))
+            max_layer_err = max(max_layer_err, err)
+            n_probed += 1
+        _check(n_probed >= 5, f"Too few probed layers: {n_probed}")
+        _check(max_layer_err < 1e-4, f"Layer C11 parity error too high: {max_layer_err}")
+
+        def _run_prefix(early_exit: bool = False) -> np.ndarray:
+            st = rt.init_decode_state(max_len=16)
+            out_l = []
+            for tok in sample_ids[0].tolist():
+                lg, _ = rt.decode_token(int(tok), st, early_exit=early_exit, compute_logits=True)
+                _check(lg is not None, "Expected non-None logits")
+                out_l.append(lg)
+            return np.stack(out_l, axis=0)
+
+        logits_base = _run_prefix(early_exit=False)
+        e2e_err = float(np.max(np.abs(logits_base - ref["ref_logits_int8emb"])))
+        top1_match = float(np.mean(np.argmax(logits_base, axis=-1) == np.argmax(ref["ref_logits_fp32"], axis=-1)))
+        _check(e2e_err < 1e-4, f"E2E C11 parity error too high: {e2e_err}")
+        _check(top1_match == 1.0, f"Top-1 token mismatch on C11 SRAM runtime: {top1_match}")
+
+        # Export a Wishart skill patch and live hot-swap onto the C11 SRAM runtime
+        targets = ["core.blocks.0.attn.wo", "core.blocks.0.ffn.w_down"]
+        cal = [torch.randint(0, cfg.vocab_size, (2, 8)) for _ in range(3)]
+        grams = collect_anchor_grams(model, targets, cal)
+        adapters, _ = attach_wishart_adapters(model, grams, mode="wishart_orth", rank=4, alpha=8.0, a_rel=0.05)
+        with torch.no_grad():
+            for ad in adapters:
+                ad.lora_B.normal_(0.0, 0.1)
+        patch_bytes, _ = export_wishart_skill_patch(model, grams, skill_name="unit_sram_hotswap", max_anchor_leakage_bound=0.5)
+
+        t0 = time.perf_counter()
+        swap_info = rt.hot_swap_wishart_patch(patch_bytes)
+        swap_ms = (time.perf_counter() - t0) * 1000.0
+        _check(swap_ms < 100.0, f"Wishart hot-swap exceeded 100ms: {swap_ms:.2f}ms")
+        _check(swap_info["n_patched_layers"] == 2, f"Expected 2 patched layers, got {swap_info['n_patched_layers']}")
+
+        logits_patched = _run_prefix(early_exit=False)
+        delta = float(np.max(np.abs(logits_patched - logits_base)))
+        _check(delta > 1e-5, f"Patched runtime produced zero logit delta: {delta}")
+
+        rt.clear_wishart_patch()
+        logits_restored = _run_prefix(early_exit=False)
+        restore_err = float(np.max(np.abs(logits_restored - logits_base)))
+        _check(restore_err == 0.0, f"clear_wishart_patch failed exact restore: {restore_err}")
+
+        # Verify round-trip reload of .hsram binary back into PyTorch HoneModel (<1e-4 parity)
+        reloaded_model, _ = load_hone_sram_into_model(stage, device="cpu")
+        with torch.no_grad():
+            r_logits, _ = reloaded_model(sample_ids, early_exit_eval=False)
+        reload_err = float(np.max(np.abs(r_logits[0].numpy() - ref["ref_logits_int8emb"])))
+        _check(reload_err < 1e-4, f"Reloaded .hsram PyTorch parity error too high: {reload_err}")
+
+        # Verify heterogeneous early-exit depth parity (earlier tokens halt at step 1, later tokens
+        # run deeper and must see exact backfilled KV cache + Woodbury history across multiple blocks).
+        for use_router in (True, False):
+            torch.manual_seed(91 if use_router else 92)
+            cfg_ee = make_scale0_cpu_config(
+                n_core_layers=2,
+                k_max=4,
+                quant_mode="ternary",
+                memory_heads=2,
+                quantize_memory_values=True,
+                use_woodbury_context=True,
+                use_butterfly_step_mixer=True,
+                use_hierarchical_routing=use_router,
+                delta_sparse_mode=True,
+                use_proximal_projection=True,
+                proximal_constraint="typed_sphere",
+                proximal_groups=4,
+            )
+            m_ee = HoneModel(cfg_ee).eval()
+            ee_ids = torch.tensor([[3, 17, 5, 29, 11]], dtype=torch.long)
+            # Run 1 step to find a separating hyperplane so tokens 0 & 2 halt at step 1 while
+            # tokens 1, 3, 4 proceed to deeper steps (forcing multi-step KV & Woodbury backfill).
+            with torch.no_grad():
+                x0_ee = m_ee.in_norm(m_ee.tok_emb(ee_ids)) if cfg_ee.use_sphere_norm else m_ee.tok_emb(ee_ids)
+                cos_ee, sin_ee = m_ee.core.rope.get_cos_sin(ee_ids.shape[1], device=x0_ee.device, dtype=x0_ee.dtype)
+                h1_ee, _ = m_ee.core._apply_step(x0_ee, 0, cos_ee, sin_ee)
+                hn1_ee = m_ee.core.halt_norm(h1_ee)[0]  # [T, d]
+                sep = hn1_ee[0] - hn1_ee[1]
+                sep = sep / sep.norm().clamp_min(1e-6)
+                m_ee.core.halt_proj.weight.copy_((sep * 30.0).unsqueeze(0))
+                m_ee.core.halt_res_coeff.zero_()
+                mid = float(0.5 * (torch.dot(sep, hn1_ee[0]) + torch.dot(sep, hn1_ee[1])).item()) * 30.0
+                m_ee.core.halt_step_bias.fill_(-mid)
+                # Ensure token 1 does not halt on steps 1 or 2 either
+                m_ee.core.halt_step_bias[1] = -mid - 8.0
+                m_ee.core.halt_step_bias[2] = -mid - 8.0
+
+            with tempfile.TemporaryDirectory() as ee_tmp:
+                ee_stage = Path(ee_tmp)
+                export_hone_sram_package(m_ee, ee_stage, ee_ids)
+                rt_ee = HoneCpuSramRuntime(ee_stage)
+                reloaded_ee, _ = load_hone_sram_into_model(ee_stage, device="cpu")
+                with torch.no_grad():
+                    pt_ee_logits, _ = reloaded_ee(ee_ids, early_exit_eval=True)
+
+                st_ee = rt_ee.init_decode_state(max_len=16)
+                c11_logits_list = []
+                steps_list = []
+                backfill_total = 0
+                for tok in ee_ids[0].tolist():
+                    lg_tok, info_tok = rt_ee.decode_token(int(tok), st_ee, early_exit=True, compute_logits=True)
+                    _check(lg_tok is not None, "Expected non-None logits in early-exit parity test")
+                    c11_logits_list.append(lg_tok)
+                    steps_list.append(int(info_tok["steps_used"]))
+                    backfill_total += int(info_tok.get("backfilled_steps", 0.0))
+                c11_ee_logits = np.stack(c11_logits_list, axis=0)
+                _check(
+                    steps_list[0] == 1 and max(steps_list[1:]) == cfg_ee.k_max,
+                    f"Expected heterogeneous exit depths (tok0=1, later=4), got {steps_list}",
+                )
+                _check(
+                    backfill_total > 0,
+                    f"Expected lazy KV/Woodbury history backfill > 0, got {backfill_total}",
+                )
+                ee_parity_err = float(np.max(np.abs(c11_ee_logits - pt_ee_logits[0].numpy())))
+                _check(
+                    ee_parity_err < 1e-4,
+                    f"Heterogeneous early-exit C11 vs PyTorch parity drift (router={use_router}): max_err={ee_parity_err:.6e}",
+                )
+
+        # 1-byte corrupt-zlib tamper AND valid-recompressed payload SHA-256 tamper MUST be rejected
+        bad = bytearray(patch_bytes)
+        bad[-1] ^= 0xFF
+        tamper_rejected = False
+        try:
+            rt.hot_swap_wishart_patch(bytes(bad))
+        except Exception:
+            tamper_rejected = True
+        _check(tamper_rejected, "Corrupt-zlib tampered Wishart patch was not rejected by HoneCpuSramRuntime")
+
+        import json as _json
+        import zlib as _zlib
+
+        env_bad = _json.loads(_zlib.decompress(patch_bytes).decode("utf-8"))
+        k0 = next(iter(env_bad["layers"].keys()))
+        env_bad["layers"][k0]["scaling"] = float(env_bad["layers"][k0]["scaling"]) + 0.125
+        recomp_bad = _zlib.compress(_json.dumps(env_bad, sort_keys=True, separators=(",", ":")).encode("utf-8"), level=6)
+        sha_tamper_rejected = False
+        try:
+            rt.hot_swap_wishart_patch(recomp_bad)
+        except ValueError:
+            sha_tamper_rejected = True
+        _check(sha_tamper_rejected, "Payload-SHA256 tampered Wishart patch was not rejected by HoneCpuSramRuntime")
+
+
 def main() -> None:
     tests: List[Tuple[str, Callable[[], None]]] = [
         ("H2_gauge_invariance", test_h2_gauge_invariance),
@@ -696,8 +1012,11 @@ def main() -> None:
         ("H11_butterfly_exact_orthogonality", test_h11_butterfly_exact_orthogonality),
         ("H12_delta_sparse_and_H13_proximal", test_h12_delta_sparse_and_h13_proximal_projection),
         ("H14_implicit_adjoint_and_skill_patch", test_h14_implicit_adjoint_and_skill_patch_verifier),
+        ("H14a_contractive_steelman", test_h14a_contractive_steelman),
         ("H8_woodbury_and_H9_H10_phase2_hooks", test_h8_woodbury_context_compiler_and_phase2_hooks),
         ("Scale1_accounting_and_Scale0_e2e", test_scale1_iso_param_iso_flop_accounting_and_scale0_end_to_end),
+        ("Scale2_braided_accounting_and_L256_gen", test_scale2_braided_accounting_and_long_range_gen),
+        ("SRAM_export_c11_parity_and_hotswap", test_sram_export_c11_parity_and_hotswap),
     ]
     for name, fn in tests:
         fn()
