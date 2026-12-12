@@ -98,4 +98,6 @@ build/state_speed
 python -I -B -m pytest -q
 ```
 
-Only the optional text comparison needs the [hashed Shakespeare split](controls/README.md#reproduce). With that directory in `HONE_DATA`, run `python -m studies.persistent --text`. The synthetic readers and text models train in memory. No checkpoint download is required.
+Only the optional text comparison needs the [hashed Shakespeare split](controls/README.md#reproduce). With that directory in `HONE_DATA`, run `python -m studies.persistent --text`. The synthetic readers and text models train in memory. No checkpoint download is required. `studies.persistent` prints its final `{"recall_gate": ...}` JSON receipt in all cases and exits with a nonzero status when `recall_gate` is `OBSTRUCTION`.
+
+Hosted CI (`.github/workflows/honex.yml`) runs two distinct checks rather than the full 3-seed, 800-step, 4,096-byte reproduction above: `studies/verify.py` performs a fail-closed recomputation of all committed per-seed counts, paired robust-success union bounds, recall thresholds, and paired text deltas in `studies/results/persistent.jsonl` and `studies/results/persistent-text.jsonl`, and a bounded live replay (`python -B -m studies.persistent --seeds 17 --steps 500 --groups 16 --lengths 6 128`) verifies end-to-end training, packed-checkpoint parity, and the recall gate exit code at HEAD.

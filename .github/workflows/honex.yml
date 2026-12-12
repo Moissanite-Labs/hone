@@ -27,11 +27,14 @@ jobs:
         run: |
           python -m pip install torch==${{ matrix.torch }} --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -e '.[test]'
-      - name: Check packed decoding and training
+      - name: Check packed decoding, receipts and training
         run: |
           make all build/speed build/dyck
           python -m pytest -q
           python -I -B -W error studies/verify.py
+      - name: Check bounded HX04 persistent recall replay (1 seed, 500 steps, L=128)
+        run: |
+          python -B -m studies.persistent --seeds 17 --steps 500 --groups 16 --lengths 6 128
       - name: Check portable decoding with undefined behaviour sanitiser
         run: |
           make -B build/decode NATIVE= CFLAGS='-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all'

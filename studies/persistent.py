@@ -140,12 +140,12 @@ def predict(nets, ids):
     return torch.stack([torch.cat(preds[k]) for k in ARMS])
 
 
-def run(seed):
+def run(seed, steps=800, groups=250, lengths=(6, 128, 4096)):
     code = np.random.default_rng(seed).permutation(256)
-    nets = fit(seed, code)
+    nets = fit(seed, code, steps=steps)
     rng = np.random.default_rng(seed + 2000)
-    for length in (6, 128, 4096):
-        x, y = messages(rng, code, 250, length)
+    for length in lengths:
+        x, y = messages(rng, code, groups, length)
         null = y[torch.from_numpy(rng.permutation(len(y)))]
         errors = []
         for attack, trial in [("clean", x)] if length == 6 else attacks(rng, code, x):
@@ -177,6 +177,21 @@ def run(seed):
             }
 
 
+def check_gate_row(row):
+    """Evaluate a single result row against the HX04 recall thresholds."""
+    n = row["n"]
+    correct = row["correct"]
+    if n <= 0 or len(correct) != len(ARMS) or any(not (0 <= c <= n) for c in correct):
+        return False
+    if row["attack"] == "all":
+        *_, retained = correct
+        return 10 * retained >= 9 * n
+    if row["length"] > 6:
+        *controls, retained = correct
+        return 10 * (retained - max(controls)) >= n
+    return True
+
+
 def text_scores():
     """Optional small-model check on the hashed Shakespeare split."""
     from studies.fit import score, train
@@ -201,30 +216,50 @@ def text_scores():
         }
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--text", action="store_true", help="run the paired text check instead"
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--seeds", type=int, nargs="+", default=list(SEEDS), help="random seeds to run"
+    )
+    parser.add_argument(
+        "--steps", type=int, default=800, help="training steps per seed"
+    )
+    parser.add_argument(
+        "--groups", type=int, default=250, help="quartet groups per evaluation length"
+    )
+    parser.add_argument(
+        "--lengths",
+        type=int,
+        nargs="+",
+        default=[6, 128, 4096],
+        help="evaluation sequence lengths",
+    )
+    args = parser.parse_args(argv)
     torch.set_num_threads(1)
     if args.text:
         for row in text_scores():
             print(json.dumps(row), flush=True)
-        return
-    print(json.dumps({"arms": ARMS, "parameters": 21360}))
+        return 0
+    print(json.dumps({"arms": list(ARMS), "parameters": 21360}), flush=True)
     passed = True
-    for seed in SEEDS:
-        for row in run(seed):
+    checked_robust = False
+    checked_attack = False
+    for seed in args.seeds:
+        for row in run(seed, steps=args.steps, groups=args.groups, lengths=tuple(args.lengths)):
             print(json.dumps(row), flush=True)
             if row["attack"] == "all":
-                *_, retained = row["correct"]
-                passed &= retained >= 0.90 * row["n"]
+                checked_robust = True
+                passed &= check_gate_row(row)
             elif row["length"] > 6:
-                *controls, retained = row["correct"]
-                passed &= retained - max(controls) >= 0.10 * row["n"]
-    print(json.dumps({"recall_gate": "WIN" if passed else "OBSTRUCTION"}))
+                checked_attack = True
+                passed &= check_gate_row(row)
+    passed &= checked_robust and checked_attack
+    print(json.dumps({"recall_gate": "WIN" if passed else "OBSTRUCTION"}), flush=True)
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
