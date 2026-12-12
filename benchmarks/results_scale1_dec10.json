@@ -782,7 +782,7 @@
     "H11_butterfly_cayley_orthogonal": "KILL_GATE_MET_LM_PILOT",
     "H12_delta_sparse_propagation": "NOT_TESTED_AS_REGISTERED",
     "H13_proximal_constraint_projection": "NOT_TESTED_AS_REGISTERED",
-    "H14a_implicit_adjoint_jfb": "FALSIFIED_KILL_GATE_MET",
+    "H14a_implicit_adjoint_jfb": "TESTED_CONFIGS_FAILED_REGISTERED_UNTESTED",
     "H14b_proof_carrying_skill_patch": "NOT_TESTED_AS_REGISTERED"
   }
 }
