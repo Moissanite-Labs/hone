@@ -49,8 +49,8 @@ def sample(
     """
     if task not in TASKS or depth < 1 or n < 1:
         raise ValueError("Expected task A, B or C and positive depth and batch size")
-    if burst < 0 or (burst and task != "A"):
-        raise ValueError("Only A supports nonnegative collision bursts")
+    if burst < 0 or (burst and task == "B"):
+        raise ValueError("Only A and C support nonnegative collision bursts")
 
     start = torch.randint(CLASSES, (n,), generator=rng)
     if task == "C":
@@ -59,6 +59,13 @@ def sample(
         values = torch.randint(CLASSES, (n, depth), generator=rng)
         ops = torch.randint(2, (n, depth), generator=rng)
         trace = _xor_trace(start, values.flip(1) * ops)
+        if burst:
+            # Revisit both tiers. A fixed XOR on every key can cancel in
+            # pairs, so vary the nonzero difference across frame addresses.
+            repeat = (torch.arange(burst) % depth).expand(n, -1)
+            wrong = values.gather(1, repeat) ^ (1 + repeat % (CLASSES - 1))
+            keys = torch.cat((keys, repeat), dim=1)
+            values = torch.cat((values, wrong), dim=1)
         return Batch(keys, values, start, ops), trace
 
     keys = torch.rand((n, SLOTS), generator=rng, dtype=torch.float64).argsort(dim=1)

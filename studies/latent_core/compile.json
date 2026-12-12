@@ -1,23 +1,46 @@
 {
   "torch": "2.15.0+cu132",
   "backend": "inductor",
-  "seed": 17,
+  "arm": "hybrid",
+  "seeds": [
+    17,
+    29,
+    43
+  ],
+  "compile_seed": 17,
   "exact_replay": true,
   "checks": {
     "A": {
       "depth": 4,
+      "records": 8,
+      "graphs": 1,
+      "breaks": 0,
+      "max_abs": 0.0
+    },
+    "A+": {
+      "depth": 4,
+      "records": 72,
       "graphs": 1,
       "breaks": 0,
       "max_abs": 0.0
     },
     "B": {
       "depth": 4,
+      "records": 8,
       "graphs": 1,
       "breaks": 0,
-      "max_abs": 2.384185791015625e-07
+      "max_abs": 0.0
     },
     "C": {
       "depth": 9,
+      "records": 9,
+      "graphs": 1,
+      "breaks": 0,
+      "max_abs": 0.0
+    },
+    "C+": {
+      "depth": 9,
+      "records": 73,
       "graphs": 1,
       "breaks": 0,
       "max_abs": 0.0

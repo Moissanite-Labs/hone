@@ -16,10 +16,19 @@ BURST = 64
 
 
 def conditions():
-    for task, burst in (("A", 0), ("A", BURST), ("B", 0), ("C", 0)):
-        depths = range(1, SLOTS + 5) if task == "C" else TRAIN_DEPTHS
+    """Matched matrix, including the original fine sweep near capacity."""
+    for task, burst in (("A", 0), ("A", BURST), ("B", 0), ("C", 0), ("C", BURST)):
+        depths = range(1, SLOTS + 5) if task == "C" else (*TRAIN_DEPTHS, SLOTS + 1)
         for depth in (*depths, *OOD_DEPTHS):
             yield task, depth, burst
+
+
+def extra_stacks():
+    """Fill the integer gaps for the hybrid and stress it at twice the maximum."""
+    for depth in (*range(SLOTS + 5, max(OOD_DEPTHS)), 128):
+        if depth not in OOD_DEPTHS:
+            for burst in (0, BURST):
+                yield "C", depth, burst
 
 
 def latency(model, task: str, batch: Batch) -> int:
@@ -36,20 +45,36 @@ def latency(model, task: str, batch: Batch) -> int:
 
 @torch.inference_mode()
 def evaluate(seed, trained, shuffled, counts):
-    for task, depth, burst in conditions():
-        # Separate generators pair the clean and attacked A inputs exactly.
+    matrix = tuple(conditions())
+    for task, depth, burst in (*matrix, *extra_stacks()):
+        # Restoring the generator pairs each attack with its clean examples.
         offset = 10000 * seed + 100 * ord(task) + depth
         batch, trace = sample(task, depth, N, torch.Generator().manual_seed(offset), burst)
         target = trace[:, -1]
-        hit = {k: model(task, batch).argmax(-1) == target for k, model in trained.items()}
-        for arm, model in trained.items():
+        slots = trained["slots"](task, batch).argmax(-1) == target
+        arms = ARMS if (task, depth, burst) in matrix else ("hybrid",)
+        for arm in arms:
+            model = trained[arm]
+            spills = restores = 0
+            if arm == "hybrid":
+                states, spills, restores = model.rollout(task, batch)
+                hit = model.answer(states[:, -1]).argmax(-1) == target
+            elif arm == "slots":
+                hit = slots
+            else:
+                hit = model(task, batch).argmax(-1) == target
             null = shuffled[arm](task, batch).argmax(-1) == target
+            benign = -1
+            if task == "C" and burst and arm == "cot":
+                # Same positions, keys, copies and attention, without conflicts.
+                repeat = batch._replace(values=batch.values.gather(1, batch.keys))
+                benign = (model(task, repeat).argmax(-1) == target).sum().item()
             yield dict(seed=seed, task=task, depth=depth, burst=burst, arm=arm, n=N,
-                       hits=hit[arm].sum().item(), null_hits=null.sum().item(),
-                       arm_only=(hit[arm] & ~hit["slots"]).sum().item(),
-                       slots_only=(~hit[arm] & hit["slots"]).sum().item(),
+                       hits=hit.sum().item(), null_hits=null.sum().item(), benign_hits=benign,
+                       arm_only=(hit & ~slots).sum().item(), slots_only=(~hit & slots).sum().item(),
                        params=counts[arm], flops=flops(arm, task, depth, burst),
-                       tokens=tokens(arm, task, depth), ns=latency(model, task, batch))
+                       tokens=tokens(arm, task, depth, burst), spills=spills, restores=restores,
+                       ns=latency(model, task, batch))
 
 
 def run():

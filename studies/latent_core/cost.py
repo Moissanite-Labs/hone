@@ -11,12 +11,17 @@ def flops(arm: str, task: str, depth: int, burst: int = 0) -> int:
     A dot of length k costs 2k-1, or 2k with bias. Count the specified dense
     shapes, independent of CPU fusion, SIMD and softmax implementation.
     """
-    length = depth if task == "C" else SLOTS + burst
-    if arm == "slots":
+    length = (depth if task == "C" else SLOTS) + burst
+    if arm in ("slots", "hybrid"):
         # Key comparisons, argmax, masking and gathers are discrete.
         read = CODE * (2 * SLOTS - 1)
-        if task == "B":
+        if task == "B" and arm == "hybrid":
+            # Four unscaled learned dots, softmax and four-way read.
+            read = (2 * CODE - 1) * CLASSES + 4 * CLASSES - 1 + CODE * (2 * CLASSES - 1)
+        elif task == "B":
             read += 2 * CODE * SLOTS + 4 * SLOTS - 1  # scaled dots + softmax
+        elif arm == "hybrid" and task == "C" and depth > SLOTS:
+            read = 0  # Pops move entire frames without a dense read.
         cell = 10 * CODE * INNER + 2 * CODE  # two affine maps, product, tanh
         return depth * (read + cell) + 2 * CODE * CLASSES
     if arm == "gru":
@@ -45,8 +50,8 @@ def flops(arm: str, task: str, depth: int, burst: int = 0) -> int:
             + outputs * (norm + 2 * WIDTH * CLASSES))
 
 
-def tokens(arm: str, task: str, depth: int) -> int:
+def tokens(arm: str, task: str, depth: int, burst: int = 0) -> int:
     """Emitted words including the answer. Stack copies are parallel."""
     if arm != "cot":
         return 1
-    return depth * (2 if task == "C" else 1)
+    return depth + (depth + burst if task == "C" else 0)

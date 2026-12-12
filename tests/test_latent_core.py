@@ -98,7 +98,7 @@ class LatentCoreTests(unittest.TestCase):
         self.assertGreaterEqual(min(counts), 25000)
 
     def test_one_terminal_latent_projection(self):
-        for arm in ("slots", "gru"):
+        for arm in ("slots", "gru", "hybrid"):
             model = ARMS[arm]()
             seen = []
             model.answer.register_forward_hook(lambda m, x, y: seen.append(y.shape))
@@ -109,8 +109,8 @@ class LatentCoreTests(unittest.TestCase):
     @torch.no_grad()
     def test_greedy_cache_matches_full_prefix(self):
         model = ARMS["cot"]()
-        for task in TASKS:
-            batch, _ = draw(task)
+        for task, burst in (("A", 0), ("B", 0), ("C", 0), ("C", 64)):
+            batch, _ = draw(task, burst=burst)
             records, steps, bias = model.layout(task, batch)
             facts = records + model.values(batch.values)
             if task == "C":
@@ -122,7 +122,7 @@ class LatentCoreTests(unittest.TestCase):
                 new = (step + model.previous(previous))[:, None]
                 prefix = torch.cat((prefix, new), dim=1)
                 size = prefix.size(1)
-                hidden, _ = model.decode(prefix, bias[:size, :size])
+                hidden, _ = model.decode(prefix, bias[..., :size, :size])
                 expected = model.head(hidden[:, -1])
                 previous = expected.argmax(-1)
             torch.testing.assert_close(expected, model(task, batch), rtol=1e-5, atol=1e-6)

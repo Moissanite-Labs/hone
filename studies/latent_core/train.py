@@ -2,12 +2,12 @@
 
 import torch
 
-from .latent import Persistent, Recurrent
+from .latent import Hybrid, Persistent, Recurrent
 from .tasks import TASKS, TRAIN_DEPTHS, sample
 from .transformer import Transformer
 
 ARMS = {"cot": lambda: Transformer(True), "direct": lambda: Transformer(False),
-        "gru": Recurrent, "slots": Persistent}
+        "gru": Recurrent, "slots": Persistent, "hybrid": Hybrid}
 SEEDS = (17, 29, 43)
 BATCH = 32
 CYCLES = 30

@@ -100,7 +100,7 @@ Every line printed by `VerifyAxioms.lean` must read `does not depend on any axio
 
 ## Repository Map
 
-- [Persistent slots and discrete scratchpads](studies/latent_core/README.md) — A three-seed CPU pilot for H1 and H4. Protected bindings survive conflicting writes, the pooled graph margin misses the gate, and the discrete scratchpad leads from stack depth nine.
+- [Protected registers and stack overflow](studies/latent_core/README.md) — A three-seed CPU pilot for H1 and H4. The eight-slot model first loses information at depth nine. Adding a protected spill stack recovers every tested answer through depth 64, even with conflicting writes.
 
 - [`docs/PREREGISTRATION.md`](docs/PREREGISTRATION.md) — Sealed scientific pre-registration (`H1–H14`) plus dated Addendum A (`Layers 3–6`, `H15–H23`, Four Hard Bedrock Walls, and Layer-6 Diminishing-Returns Stop Sign), matched controls, mechanism-specific nulls, kill gates, and honest prior-art attribution (`N0`/`N1`/`N2`).
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Mathematical and systems blueprint covering Layers 1–6 operators, SRAM memory layout, C11 SIMD LUT arithmetic, analog/digital unitary split, implicit adjoints, and proof-carrying operator patches.

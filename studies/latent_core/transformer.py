@@ -60,9 +60,12 @@ class Transformer(nn.Module):
         pos = 0.1 * torch.cat((angles.sin(), angles.cos()), dim=-1)
         bias = torch.full((len(index), len(index)), -torch.inf).triu(1)
         if task == "C":
-            # Symmetric positions around the push/pop boundary. This fixed
-            # relative-position prior is available to both Transformers.
-            bias[index[length:], index[:length].flip(0)] = 10.
+            # On clean stacks this is the original reflected diagonal.
+            # Duplicates get the same bonus, never displacing the original.
+            query = index[:depth].flip(0)
+            match = query[:, None] == batch.keys[:, None, :]
+            bias = bias.expand(batch.keys.size(0), 1, -1, -1).clone()
+            bias[:, 0, length:, :length].masked_fill_(match, 10.)
         keys = batch.keys if task != "C" else torch.full_like(batch.keys, SLOTS)
         records = self.keys(keys) + pos[:length]
         steps = self.ops(batch.ops + OP_OFFSET[task]) + pos[length:]
@@ -79,7 +82,7 @@ class Transformer(nn.Module):
         # One parallel causal pass writes the push tokens onto a discrete
         # tape. Drop its KV cache so only the emitted words survive.
         size = records.size(1)
-        hidden, _ = self.decode(records, bias[:size, :size])
+        hidden, _ = self.decode(records, bias[..., :size, :size])
         return self.head(hidden)
 
     def loss(self, task: str, batch: Batch, trace: Tensor, copies: Tensor) -> Tensor:
@@ -112,11 +115,11 @@ class Transformer(nn.Module):
             tape = self.copy_logits(facts, bias).argmax(-1)
             facts = records + self.values(tape)
         length = facts.size(1)
-        _, cache = self.decode(facts, bias[:length, :length])
+        _, cache = self.decode(facts, bias[..., :length, :length])
         token = batch.start
         for i, step in enumerate(steps.unbind(1), start=length):
             x = (step + self.previous(token))[:, None]
-            hidden, cache = self.decode(x, bias[i:i+1, :i+1], cache)
+            hidden, cache = self.decode(x, bias[..., i:i+1, :i+1], cache)
             logits = self.head(hidden[:, 0])
             token = logits.argmax(-1)
         return logits

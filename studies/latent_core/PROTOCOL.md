@@ -22,3 +22,25 @@ used short depths 4 and 8 to check learning. The reported runs use seeds 17,
 * Replay slot training at seed 17 exactly. Require a single full CPU
   Inductor graph per sampled task shape, zero breaks and maximum absolute
   logit error strictly below 1e-5.
+
+## Follow-up on overflow
+
+Keep the original training stream, evaluation seeds, null permutations and
+four controls. Add a matched hybrid with trainable graph routing, eight
+resident registers and a protected LIFO spill bank. Train on clean A, B and
+C only. Depth and pop instructions are trusted. Duplicate data records can
+claim any existing address, but cannot issue instructions.
+
+* Pair C+ with C. Append 64 conflicting writes cycling through all frame
+  addresses in push order, changing each word by a nonzero two-bit XOR
+  cycling through 1, 2 and 3 by address. Give **every** matching record
+  the usual stack attention bonus in both Transformers. Compare CoT with
+  equal-length benign repeats to check for a length effect.
+* Add depth 9 on every suite. Pool 16, 32 and 64 as before. Require hybrid
+  accuracy of at least 95% in each suite, gains of at least 50 points over
+  CoT on A+ and C+ and over fixed slots on C and C+. Require median warmed
+  CoT/hybrid time ratios at 64 of at least 4 on A and A+ and 3 on B, and
+  report the original pooled ratios too. Record spills and restores.
+* Probe C and C+ at 128 separately. Measure traffic and latency even if
+  accuracy holds. Replay hybrid training and compare eager and full-graph
+  CPU Inductor logits at depth 4 for A, A+ and B and depth 9 for C and C+.
