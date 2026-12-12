@@ -100,6 +100,8 @@ Every line printed by `VerifyAxioms.lean` must read `does not depend on any axio
 
 ## Repository Map
 
+- [Cayley streaming state](studies/gt_expander_state/README.md) — Exact integer spectral checks, a 26-byte C11 state and a parallel CPU scan. The A8 register distinguishes every two-byte swap, yet other two-byte words already collide.
+
 - [Protected registers and stack overflow](studies/latent_core/README.md) — A three-seed CPU pilot for H1 and H4. The eight-slot model first loses information at depth nine. Adding a protected spill stack recovers every tested answer through depth 64, even with conflicting writes.
 
 - [`docs/PREREGISTRATION.md`](docs/PREREGISTRATION.md) — Sealed scientific pre-registration (`H1–H14`) plus dated Addendum A (`Layers 3–6`, `H15–H23`, Four Hard Bedrock Walls, and Layer-6 Diminishing-Returns Stop Sign), matched controls, mechanism-specific nulls, kill gates, and honest prior-art attribution (`N0`/`N1`/`N2`).
