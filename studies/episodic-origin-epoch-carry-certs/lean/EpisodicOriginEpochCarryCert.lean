@@ -949,46 +949,114 @@ theorem carry_stable (lam u : Int) (n : Nat) (hlam : 0 ≤ lam) (hu : 0 ≤ u) :
   rw [zmul_one] at hle
   exact hle
 
-/-! ## Chunk truncation witness at horizon 32 with chunk length 20 -/
+/-! ## Rational cleared-denominator carry stability (arbitrary lambda = p / q) -/
 
-def contCredit (hh : Nat) (u0 : Int) : Int := u0 * ipow 2 hh
+def hseq_rat (p q u : Int) : Nat → Int
+  | 0 => 0
+  | n + 1 => p * hseq_rat p q u n + u * ipow q n
 
-def truncCredit (hh l : Nat) (u0 : Int) : Int :=
-  if l ≤ hh then 0 else u0 * ipow 2 hh
+theorem hseq_rat_succ (p q u : Int) (n : Nat) :
+    hseq_rat p q u (n + 1) = p * hseq_rat p q u n + u * ipow q n := rfl
 
-theorem two_pow_pos (n : Nat) : (0 : Int) < ipow 2 n := by
+theorem zsub_cancel_mid (a b c : Int) : (a - b) + (c - a) = c - b := by
+  rw [zsub_eq_add_neg a b, zsub_eq_add_neg c a, zsub_eq_add_neg c b,
+      zadd_comm (a + -b) (c + -a), zadd_assoc c (-a) (a + -b),
+      ← zadd_assoc (-a) a (-b), zneg_add_self, zzero_add]
+
+theorem hseq_rat_geom (p q u : Int) (n : Nat) :
+    (q - p) * hseq_rat p q u n = u * (ipow q n - ipow p n) := by
+  induction n with
+  | zero =>
+      show (q - p) * 0 = u * (1 - 1)
+      rw [zmul_zero, zsub_self, zmul_zero]
+  | succ n ih =>
+      rw [hseq_rat_succ, zmul_add]
+      have e1 : (q - p) * (p * hseq_rat p q u n) = p * ((q - p) * hseq_rat p q u n) := by
+        rw [← zmul_assoc (q - p) p (hseq_rat p q u n), zmul_comm (q - p) p,
+            zmul_assoc p (q - p) (hseq_rat p q u n)]
+      have e2 : p * (u * (ipow q n - ipow p n)) = u * (ipow q n * p - ipow p (n + 1)) := by
+        rw [← zmul_assoc p u (ipow q n - ipow p n), zmul_comm p u,
+            zmul_assoc u p (ipow q n - ipow p n), zmul_sub,
+            zmul_comm p (ipow q n), zmul_comm p (ipow p n), ipow_succ]
+      have e3 : (q - p) * (u * ipow q n) = u * (ipow q (n + 1) - ipow q n * p) := by
+        rw [← zmul_assoc (q - p) u (ipow q n), zmul_comm (q - p) u,
+            zmul_assoc u (q - p) (ipow q n), zsub_mul,
+            zmul_comm q (ipow q n), zmul_comm p (ipow q n), ipow_succ]
+      rw [e1, ih, e2, e3, ← zmul_add, zsub_cancel_mid]
+
+theorem carry_stable_rat (p q u : Int) (n : Nat) (hp : 0 ≤ p) (hu : 0 ≤ u) :
+    (q - p) * hseq_rat p q u n ≤ u * ipow q n := by
+  rw [hseq_rat_geom]
+  have hsub : ipow q n - ipow p n ≤ ipow q n := by
+    apply zle_of_nonneg_diff
+    have hd : ipow q n - (ipow q n - ipow p n) = ipow p n := by
+      rw [zsub_sub_eq, zsub_self, zzero_add]
+    rw [hd]
+    exact pow_nonneg p hp n
+  exact zle_mul_nonneg_left hu hsub
+
+theorem carry_stable_half (n : Nat) : hseq_rat 1 2 1 n ≤ ipow 2 n := by
+  have h := carry_stable_rat 1 2 1 n (znonneg_ofNat 1) (znonneg_ofNat 1)
+  have h21 : (2 : Int) - 1 = 1 := rfl
+  rw [h21, zone_mul, zone_mul] at h
+  exact h
+
+/-! ## Rational continuous credit vs chunk truncation at horizons 32, 64, 128 -/
+
+def contCreditNum (p : Int) (hh : Nat) (u0 : Int) : Int := u0 * ipow p hh
+
+def contCreditDen (q : Int) (hh : Nat) : Int := ipow q hh
+
+def truncCreditNum (p : Int) (hh l : Nat) (u0 : Int) : Int :=
+  if l ≤ hh then 0 else u0 * ipow p hh
+
+theorem pow_pos (a : Int) (ha : 0 < a) (n : Nat) : (0 : Int) < ipow a n := by
   induction n with
   | zero =>
       show (0 : Int) < 1
       exact zlt_intro rfl
   | succ n ih =>
       rw [ipow_succ]
-      exact zpos_mul ih (zlt_intro rfl)
+      exact zpos_mul ih ha
 
-theorem contCredit_pos (hh : Nat) (u0 : Int) (h : 0 < u0) :
-    0 < contCredit hh u0 :=
-  zpos_mul h (two_pow_pos hh)
+theorem contCredit_pos (p q u0 : Int) (hh : Nat)
+    (hp : 0 < p) (hq : 0 < q) (hu : 0 < u0) :
+    0 < contCreditNum p hh u0 ∧ 0 < contCreditDen q hh :=
+  ⟨zpos_mul hu (pow_pos p hp hh), pow_pos q hq hh⟩
 
-theorem trunc_witness :
-    contCredit 32 1 ≠ 0 ∧ truncCredit 32 20 1 = 0 := by
-  refine ⟨?_, ?_⟩
-  · intro h0
-    have hp := contCredit_pos 32 1 (zlt_intro rfl)
-    rw [h0] at hp
-    have hex := zlt_elim hp
-    rcases hex with ⟨k, hk⟩
-    have hnn := znonneg_ofNat k
-    rw [← hk] at hnn
-    exact (by decide : ¬ ((0 : Int) ≤ 0 - (0 + 1))) hnn
-  · show (if 20 ≤ 32 then (0 : Int) else (1 : Int) * ipow 2 32) = 0
-    cases hdec : Nat.decLe 20 32 with
-    | isTrue _ => rfl
-    | isFalse hf => exact False.elim (hf (by decide))
+theorem zne_zero_of_pos {x : Int} (hx : (0 : Int) < x) : x ≠ 0 := by
+  intro h0
+  rw [h0] at hx
+  rcases zlt_elim hx with ⟨k, hk⟩
+  have hnn := znonneg_ofNat k
+  rw [← hk] at hnn
+  exact (by decide : ¬ ((0 : Int) ≤ 0 - (0 + 1))) hnn
+
+theorem trunc_witness (p q u0 : Int) (hh l : Nat) (hge : l ≤ hh)
+    (hp : 0 < p) (hq : 0 < q) (hu : 0 < u0) :
+    contCreditNum p hh u0 ≠ 0 ∧ 0 < contCreditDen q hh ∧ truncCreditNum p hh l u0 = 0 := by
+  have hpos := contCredit_pos p q u0 hh hp hq hu
+  refine ⟨zne_zero_of_pos hpos.1, hpos.2, ?_⟩
+  unfold truncCreditNum
+  cases hdec : Nat.decLe l hh with
+  | isTrue _ => rfl
+  | isFalse hf => exact False.elim (hf hge)
+
+theorem trunc_witness_horizons :
+    (contCreditNum 1 32 1 ≠ 0 ∧ 0 < contCreditDen 2 32 ∧ truncCreditNum 1 32 20 1 = 0) ∧
+    (contCreditNum 1 64 1 ≠ 0 ∧ 0 < contCreditDen 2 64 ∧ truncCreditNum 1 64 20 1 = 0) ∧
+    (contCreditNum 1 128 1 ≠ 0 ∧ 0 < contCreditDen 2 128 ∧ truncCreditNum 1 128 20 1 = 0) :=
+  ⟨trunc_witness 1 2 1 32 20 (by decide) (zlt_intro rfl) (zlt_intro (k := 1) rfl) (zlt_intro rfl),
+   trunc_witness 1 2 1 64 20 (by decide) (zlt_intro rfl) (zlt_intro (k := 1) rfl) (zlt_intro rfl),
+   trunc_witness 1 2 1 128 20 (by decide) (zlt_intro rfl) (zlt_intro (k := 1) rfl) (zlt_intro rfl)⟩
 
 end EpisodicCerts
 
 #print axioms EpisodicCerts.sq_add_expand
+#print axioms EpisodicCerts.zsub_sub_eq
 #print axioms EpisodicCerts.sq_sub_expand
+#print axioms EpisodicCerts.pair_cancel
+#print axioms EpisodicCerts.sum4_rearrange
 #print axioms EpisodicCerts.pair_sq
 #print axioms EpisodicCerts.amgm_two
 #print axioms EpisodicCerts.cayley_bound
@@ -1003,10 +1071,24 @@ end EpisodicCerts
 #print axioms EpisodicCerts.noniso_witness
 #print axioms EpisodicCerts.doorbell_sound
 #print axioms EpisodicCerts.doorbell_complete
+#print axioms EpisodicCerts.ipow_succ
+#print axioms EpisodicCerts.ipow_zero
+#print axioms EpisodicCerts.gsum_succ
+#print axioms EpisodicCerts.hseq_succ
+#print axioms EpisodicCerts.gsum_succ'
+#print axioms EpisodicCerts.zsub_sub_eq2
 #print axioms EpisodicCerts.geom_identity
+#print axioms EpisodicCerts.pow_nonneg
 #print axioms EpisodicCerts.geom_bound
 #print axioms EpisodicCerts.hseq_eq
 #print axioms EpisodicCerts.carry_stable
-#print axioms EpisodicCerts.two_pow_pos
+#print axioms EpisodicCerts.hseq_rat_succ
+#print axioms EpisodicCerts.zsub_cancel_mid
+#print axioms EpisodicCerts.hseq_rat_geom
+#print axioms EpisodicCerts.carry_stable_rat
+#print axioms EpisodicCerts.carry_stable_half
+#print axioms EpisodicCerts.pow_pos
 #print axioms EpisodicCerts.contCredit_pos
+#print axioms EpisodicCerts.zne_zero_of_pos
 #print axioms EpisodicCerts.trunc_witness
+#print axioms EpisodicCerts.trunc_witness_horizons

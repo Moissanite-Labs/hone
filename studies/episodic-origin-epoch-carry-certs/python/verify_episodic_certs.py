@@ -183,8 +183,9 @@ def check_origin():
     dot_rs = sum(r[i] * sig[i] for i in range(4))
     ss_r = sum(v * v for v in r)
     for den in (46, 75):
-        dot_out = Fraction(dot_rs, den)
-        ss_out = Fraction(ss_r, den * den)
+        out_vec = tuple(Fraction(r[i], den) for i in range(4))
+        dot_out = sum(out_vec[i] * sig[i] for i in range(4))
+        ss_out = sum(v * v for v in out_vec)
         require(dot_out * dot_out * ss_r == Fraction(dot_rs * dot_rs) * ss_out,
                 "SNR preservation failed")
     return {
@@ -268,15 +269,17 @@ def check_epoch_binding(rng):
     fresh_accepted = 0
     naive_stale_accepted = 0
     for e_write in range(64):
+        accepted = doorbell(e_write, read_epoch)
         if e_write != read_epoch:
             stale_attempts += 1
-            if e_write == read_epoch:
+            if accepted:
                 fresh_accepted += 1
             else:
                 stale_rejected += 1
             naive_stale_accepted += 1
         else:
-            fresh_accepted += 1
+            if accepted:
+                fresh_accepted += 1
     require(stale_rejected == stale_attempts, "doorbell missed a stale slot")
     decay8 = Fraction(3, 4) ** 8
     return {
@@ -353,40 +356,81 @@ def doorbell(e_write, e_read):
     return e_write == e_read
 
 
+def verify_isometry_vec(x, y, n):
+    return sum(v * v for v in y) == n * sum(v * v for v in x)
+
+
+def verify_carry_contraction(lam, delta):
+    return Fraction(0) <= lam <= Fraction(1) - delta
+
+
+def verify_morozov_lipschitz(tau, max_lip):
+    return tau > 0 and Fraction(1) / tau <= max_lip
+
+
+def compute_carry_credit(lam, horizon):
+    h = Fraction(1)
+    for _t in range(horizon):
+        h = lam * h
+    return h
+
+
+def verify_carry_credit(lam, horizon, claimed_credit):
+    return claimed_credit == compute_carry_credit(lam, horizon)
+
+
 def run_mutants():
     killed = {"stale_epoch": 0, "non_isometric_binding": 0,
               "unstable_carry": 0, "origin_blowup": 0,
               "off_by_one_horizon": 0}
+    false_accepts = 0
     # Stale epoch presented as fresh.
     for i in range(16):
         verdict = doorbell(i, i + 1)
+        if verdict:
+            false_accepts += 1
         require(verdict is False, "stale mutant accepted")
         killed["stale_epoch"] += 1
-    # Non-isometric binding: diagonal scale s on one coordinate, n = 8.
+    # Non-isometric binding: diagonal scale s on coordinate 0 of e_0, n = 8.
+    e0 = [1, 0, 0, 0, 0, 0, 0, 0]
     for s in range(1, 17):
-        isometric = (s * s == 8)
+        y = [s, 0, 0, 0, 0, 0, 0, 0]
+        isometric = verify_isometry_vec(e0, y, 8)
+        if isometric:
+            false_accepts += 1
         require(isometric is False, "non-isometric mutant accepted")
         killed["non_isometric_binding"] += 1
-    # Unstable carry: lambda >= 1 presented as Schur-Cohn with delta 1/2.
+    # Unstable carry: lambda >= 1 presented as Schur-Cohn with delta = 1/2.
     for i in range(16):
         lam = Fraction(100 + i, 100)
-        stable = (Fraction(0) <= lam <= Fraction(1, 2))
+        stable = verify_carry_contraction(lam, Fraction(1, 2))
+        if stable:
+            false_accepts += 1
         require(stable is False, "unstable mutant accepted")
         killed["unstable_carry"] += 1
-    # Origin blowup: tau = 1/(1000+i) presented as Lipschitz bound 16.
+    # Origin blowup: tau = 1/(1000+i) presented under Lipschitz bound 50/3.
+    max_lip = Fraction(50, 3)
     for i in range(8):
-        inv_tau = 1000 + i
-        within = (inv_tau <= 16)
+        tau = Fraction(1, 1000 + i)
+        within = verify_morozov_lipschitz(tau, max_lip)
+        if within:
+            false_accepts += 1
         require(within is False, "origin mutant accepted")
         killed["origin_blowup"] += 1
-    # Off-by-one horizon: claimed credit exponent differs from true horizon.
+    # Off-by-one horizon: claimed credit (1/2)^claimed_exp vs actual carry.
+    lam_half = Fraction(1, 2)
     for i in range(16):
         horizon = 32 + 4 * i
         claimed_exp = horizon - 1 if i % 2 == 0 else horizon + 1
-        require(claimed_exp != horizon, "horizon mutant accepted")
+        claimed_credit = lam_half ** claimed_exp
+        match = verify_carry_credit(lam_half, horizon, claimed_credit)
+        if match:
+            false_accepts += 1
+        require(match is False, "horizon mutant accepted")
         killed["off_by_one_horizon"] += 1
     total = sum(killed.values())
-    return killed, total
+    require(false_accepts == 0, "mutant false accepts nonzero")
+    return killed, total, false_accepts
 
 
 def main():
@@ -408,7 +452,7 @@ def main():
     high = run_band(high_templates, 448, hyp448, 10, rng, True)
     binding = check_epoch_binding(rng)
     carry = check_carry()
-    killed, total = run_mutants()
+    killed, total, false_accepts = run_mutants()
     # Kill gates, all decided with exact integer comparisons.
     require(morozov["naive_gain_at_origin"] == "1000/1", "origin gain value")
     naive_flips = vanish["naive_flips"]
@@ -450,8 +494,8 @@ def main():
             "origin_blowup": killed["origin_blowup"],
             "off_by_one_horizon": killed["off_by_one_horizon"],
             "total": total,
-            "killed": total,
-            "false_accepts": 0,
+            "killed": total - false_accepts,
+            "false_accepts": false_accepts,
         },
         "gates": {
             "origin_pass": 1,

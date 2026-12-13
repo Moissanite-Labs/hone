@@ -29,7 +29,13 @@ if [ -z "$RATE" ] || [ "$RATE" -lt 20000000 ]; then
   echo "throughput gate failed: $RATE" >&2
   exit 1
 fi
-echo "c11 parity and throughput ok ($RATE checks/s)"
+"$TMPD/episodic_certs" --bench > "$TMPD/bench_out.txt"
+BENCH_RATE="$(sed -n 's/^throughput_checks_per_sec=//p' "$TMPD/bench_out.txt")"
+if [ -z "$BENCH_RATE" ] || [ "$BENCH_RATE" -lt 20000000 ]; then
+  echo "bench throughput gate failed: $BENCH_RATE" >&2
+  exit 1
+fi
+echo "c11 parity and throughput ok ($RATE checks/s; --bench $BENCH_RATE checks/s)"
 
 echo "== C11 verifier (ASan/UBSan) =="
 gcc -std=c11 -pedantic -Wall -Wextra -Werror -O1 \
@@ -47,10 +53,11 @@ if grep -E "depends on axioms: \[" "$TMPD/axioms.txt" >/dev/null; then
   echo "nonempty axiom list found" >&2
   exit 1
 fi
+EXPECTED_THMS="$(awk '/^namespace EpisodicCerts/,/^end EpisodicCerts/' lean/EpisodicOriginEpochCarryCert.lean | grep -c '^theorem ')"
 EMPTY_COUNT="$(grep -c "does not depend on any axioms" "$TMPD/axioms.txt")"
-if [ "$EMPTY_COUNT" -lt 20 ]; then
-  echo "too few empty axiom reports: $EMPTY_COUNT" >&2
+if [ "$EMPTY_COUNT" -ne "$EXPECTED_THMS" ]; then
+  echo "axiom report mismatch: $EMPTY_COUNT of $EXPECTED_THMS theorems" >&2
   exit 1
 fi
-echo "lean ok ($EMPTY_COUNT empty axiom reports)"
+echo "lean ok ($EMPTY_COUNT/$EXPECTED_THMS empty axiom reports)"
 echo "ALL CHECKS PASSED"

@@ -79,15 +79,20 @@ there are no false accepts. The formal development in
 `lean/EpisodicOriginEpochCarryCert.lean` proves the squared Morozov gain
 bound and the Cayley bound, the `500x` naive origin witness, Hadamard
 isometry at sizes `2`, `4`, and `8` with orthogonality witnesses,
-doorbell soundness and completeness, the geometric-sum identity, the
-carry stability bound `(1 - lambda) * h <= u`, and the truncation loss
-witness, for `33` theorems in the certificate namespace whose printed
-axiom lists are all empty under `leanchecker --fresh`.
+doorbell soundness and completeness, the geometric-sum identity, both
+integer and cleared-denominator rational carry stability
+`(q - p) * H_n <= u * q^n` (specialising at `lambda = 1/2` to
+`H_n <= 2^n`, so `h_n <= 2` for all `n`), and exact rational continuous
+credit versus chunk-truncation loss at horizons `32`, `64`, and `128`,
+for `40` theorems in the certificate namespace whose printed axiom lists
+are all `40/40` empty under `leanchecker --fresh`.
 
 Run `./check.sh` from this directory to rebuild everything. The Python
 oracle uses only integer and rational arithmetic with an explicit
 integer generator, the C verifier recomputes every check independently
-in C11 with explicit widening casts and no embedded expected results,
-and both emit the byte-identical `certificate.json` that is committed
-here. The C benchmark exceeds twenty million checks per second on the
-machine used for this study, and the sanitizer build runs clean.
+in C11 with explicit widening casts, exact 256-bit carry arithmetic, and
+no embedded expected results, and both emit the byte-identical
+`certificate.json` that is committed here. The C benchmark runs exact
+certificate predicates inside the loop (`--bench`) and exceeds twenty
+million checks per second on the machine used for this study, and the
+sanitizer build runs clean.

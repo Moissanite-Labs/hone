@@ -22,7 +22,7 @@ static void die(const char *msg) {
 
 static u128 abs128(i128 v) {
     if (v < 0) {
-        return (u128)(-v);
+        return (u128)0 - (u128)v;
     }
     return (u128)v;
 }
@@ -82,6 +82,130 @@ static Frac frac_sq_of(i128 n, i128 d) {
     return frac_norm((i128)n * (i128)n, (i128)d * (i128)d);
 }
 
+static int frac_eq(Frac a, Frac b) {
+    return (i128)a.num * (i128)b.den == (i128)b.num * (i128)a.den;
+}
+
+typedef struct {
+    uint64_t w[4];
+} U256;
+
+static U256 u256_zero(void) {
+    U256 z = {{0, 0, 0, 0}};
+    return z;
+}
+
+static U256 u256_from_u64(uint64_t v) {
+    U256 r = {{v, 0, 0, 0}};
+    return r;
+}
+
+static int u256_is_zero(U256 a) {
+    return (a.w[0] | a.w[1] | a.w[2] | a.w[3]) == 0;
+}
+
+static U256 u256_shl1(U256 a) {
+    U256 r;
+    r.w[0] = (uint64_t)(a.w[0] << 1);
+    r.w[1] = (uint64_t)((a.w[1] << 1) | (a.w[0] >> 63));
+    r.w[2] = (uint64_t)((a.w[2] << 1) | (a.w[1] >> 63));
+    r.w[3] = (uint64_t)((a.w[3] << 1) | (a.w[2] >> 63));
+    return r;
+}
+
+static U256 u256_add(U256 a, U256 b) {
+    U256 r;
+    u128 carry = 0;
+    int i;
+    for (i = 0; i < 4; i++) {
+        u128 s = (u128)a.w[i] + (u128)b.w[i] + carry;
+        r.w[i] = (uint64_t)s;
+        carry = s >> 64;
+    }
+    if (carry != 0) {
+        die("u256 overflow");
+    }
+    return r;
+}
+
+static int u256_le(U256 a, U256 b) {
+    int i;
+    for (i = 3; i >= 0; i--) {
+        if (a.w[i] < b.w[i]) {
+            return 1;
+        }
+        if (a.w[i] > b.w[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static U256 u256_pow2(int64_t expn) {
+    U256 r = u256_from_u64(1ULL);
+    int64_t k;
+    if (expn < 0 || expn >= 256) {
+        die("u256_pow2 exponent out of range");
+    }
+    for (k = 0; k < expn; k++) {
+        r = u256_shl1(r);
+    }
+    return r;
+}
+
+static void u256_fmt_dec(U256 v, char *buf, size_t cap) {
+    char rev[96];
+    size_t len = 0;
+    size_t pos = 0;
+    if (u256_is_zero(v)) {
+        if (cap >= 2) {
+            buf[0] = '0';
+            buf[1] = '\0';
+        } else if (cap == 1) {
+            buf[0] = '\0';
+        }
+        return;
+    }
+    while (!u256_is_zero(v)) {
+        u128 rem = 0;
+        int i;
+        for (i = 3; i >= 0; i--) {
+            u128 cur = (rem << 64) | (u128)v.w[i];
+            v.w[i] = (uint64_t)(cur / (u128)10);
+            rem = cur % (u128)10;
+        }
+        rev[len++] = (char)('0' + (int)rem);
+    }
+    while (len > 0) {
+        len--;
+        if (pos + 1 < cap) {
+            buf[pos++] = rev[len];
+        }
+    }
+    if (cap > 0) {
+        buf[pos] = '\0';
+    }
+}
+
+static void fmt_dyadic(U256 num, int64_t expn, char *buf, size_t cap) {
+    char nb[96];
+    char db[96];
+    if (u256_is_zero(num)) {
+        snprintf(buf, cap, "0/1");
+        return;
+    }
+    while (expn > 0 && (num.w[0] & 1ULL) == 0ULL) {
+        num.w[0] = (num.w[0] >> 1) | (num.w[1] << 63);
+        num.w[1] = (num.w[1] >> 1) | (num.w[2] << 63);
+        num.w[2] = (num.w[2] >> 1) | (num.w[3] << 63);
+        num.w[3] = num.w[3] >> 1;
+        expn--;
+    }
+    u256_fmt_dec(num, nb, sizeof(nb));
+    u256_fmt_dec(u256_pow2(expn), db, sizeof(db));
+    snprintf(buf, cap, "%s/%s", nb, db);
+}
+
 static void fmt_i128(i128 v, char *buf, size_t cap) {
     char tmp[48];
     size_t len = 0;
@@ -90,7 +214,7 @@ static void fmt_i128(i128 v, char *buf, size_t cap) {
     int neg = 0;
     if (v < 0) {
         neg = 1;
-        mag = (u128)(-v);
+        mag = (u128)0 - (u128)v;
     } else {
         mag = (u128)v;
     }
@@ -170,15 +294,15 @@ static int64_t dominant4(const int64_t v[4]) {
     int64_t ties = 0;
     int64_t i;
     for (i = 1; i < 4; i++) {
-        int64_t av = v[i] < 0 ? -v[i] : v[i];
-        int64_t ab = v[best] < 0 ? -v[best] : v[best];
+        u128 av = abs128((i128)v[i]);
+        u128 ab = abs128((i128)v[best]);
         if (av > ab) {
             best = i;
         }
     }
     for (i = 0; i < 4; i++) {
-        int64_t av = v[i] < 0 ? -v[i] : v[i];
-        int64_t ab = v[best] < 0 ? -v[best] : v[best];
+        u128 av = abs128((i128)v[i]);
+        u128 ab = abs128((i128)v[best]);
         if (av == ab) {
             ties++;
         }
@@ -193,26 +317,18 @@ static u128 isqrt128(u128 x) {
     u128 lo = 0;
     u128 hi;
     u128 mid;
+    u128 cap64 = ((u128)1) << 64;
     if (x == 0) {
         return 0;
     }
-    hi = x;
-    if (hi > (u128)4000000000ULL) {
-        hi = (u128)4000000000ULL;
-    }
-    while (lo + 1 < hi) {
-        mid = lo + (hi - lo) / 2;
+    hi = (x < cap64) ? (x + (u128)1) : cap64;
+    while (lo + (u128)1 < hi) {
+        mid = lo + (hi - lo) / (u128)2;
         if ((u128)mid * (u128)mid <= x) {
             lo = mid;
         } else {
             hi = mid;
         }
-    }
-    while ((u128)(lo + 1) * (u128)(lo + 1) <= x) {
-        lo++;
-    }
-    while ((u128)lo * (u128)lo > x) {
-        lo--;
     }
     return lo;
 }
@@ -261,6 +377,7 @@ static void build_dirs(void) {
 
 typedef struct {
     int64_t ds[4];
+    int64_t a;
     int64_t r[4];
 } Template;
 
@@ -272,9 +389,9 @@ typedef struct {
 
 static void tmpl_push(TemplateList *list, const Template *t) {
     if (list->count == list->cap) {
-        int64_t ncap = list->cap == 0 ? 64 : (int64_t)list->cap * 2;
+        int64_t ncap = list->cap == 0 ? 64 : (int64_t)list->cap * (int64_t)2;
         Template *next = (Template *)realloc(
-            list->items, (size_t)((int64_t)ncap * (int64_t)sizeof(Template)));
+            list->items, (size_t)ncap * sizeof(Template));
         if (next == NULL) {
             die("template allocation failed");
         }
@@ -345,6 +462,7 @@ static int64_t find_templates(int64_t s_val, int64_t a_max, TemplateList *out) {
                         }
                         b = (int64_t)bq;
                     }
+                    t.a = a;
                     for (i = 0; i < 4; i++) {
                         t.ds[i] = dirs_table[di][i];
                         t.r[i] = (int64_t)((i128)dirs_table[di][i] * (i128)a
@@ -441,46 +559,19 @@ static void run_band(const TemplateList *templates, int64_t s_val,
     }
 }
 
-static void fmt_pow2_decimal(int expn, char *buf, size_t cap) {
-    char cur[64];
-    size_t len = 1;
-    int step;
-    cur[0] = '1';
-    cur[1] = '\0';
-    for (step = 0; step < expn; step++) {
-        int carry = 0;
-        int64_t idx;
-        for (idx = (int64_t)len - 1; idx >= 0; idx--) {
-            int digit = (cur[idx] - '0') * 2 + carry;
-            cur[idx] = (char)('0' + digit % 10);
-            carry = digit / 10;
-        }
-        if (carry != 0) {
-            memmove(cur + 1, cur, (size_t)len + 1);
-            cur[0] = (char)('0' + carry);
-            len++;
-        }
-    }
-    if (cap > len + 1) {
-        memcpy(buf, cur, len + 1);
-    } else {
-        buf[0] = '\0';
-    }
-}
-
 static void build_hadamard(int64_t n, int64_t *h) {
     int64_t cur = 1;
     int64_t i;
     int64_t j;
     h[0] = 1;
     while (cur < n) {
-        int64_t nxt = (int64_t)cur * 2;
+        int64_t nxt = (int64_t)cur * (int64_t)2;
         for (i = 0; i < cur; i++) {
             for (j = 0; j < cur; j++) {
-                int64_t v = h[i * (int64_t)n + j];
-                h[i * (int64_t)n + (j + cur)] = v;
-                h[(i + cur) * (int64_t)n + j] = v;
-                h[(i + cur) * (int64_t)n + (j + cur)] = -v;
+                int64_t v = h[(int64_t)i * (int64_t)n + j];
+                h[(int64_t)i * (int64_t)n + (j + cur)] = v;
+                h[(int64_t)(i + cur) * (int64_t)n + j] = v;
+                h[(int64_t)(i + cur) * (int64_t)n + (j + cur)] = -v;
             }
         }
         cur = nxt;
@@ -535,24 +626,41 @@ static void check_origin(const TemplateList *vanish, int64_t s_val,
         die("Cayley gain above 2");
     }
     {
-        const Template *t = &vanish->items[0];
+        const Template *t;
+        i128 sig[4];
         i128 dot_rs = 0;
         i128 ss_r = 0;
         int64_t dens[2];
         int64_t di;
+        int64_t k;
+        if (vanish->count <= 0) {
+            die("empty vanish template list");
+        }
+        t = &vanish->items[0];
         dens[0] = s_val + 1;
         dens[1] = hyp;
-        for (di = 0; di < 4; di++) {
-            dot_rs += (i128)t->r[di] * (i128)t->ds[di];
-            ss_r += (i128)t->r[di] * (i128)t->r[di];
+        for (k = 0; k < 4; k++) {
+            sig[k] = (i128)t->ds[k] * (i128)t->a;
+            dot_rs += (i128)t->r[k] * sig[k];
+            ss_r += (i128)t->r[k] * (i128)t->r[k];
         }
         oc->snr_ok = 1;
         for (di = 0; di < 2; di++) {
-            i128 lhs = (i128)dot_rs * (i128)dot_rs * (i128)ss_r
-                * (i128)dens[di] * (i128)dens[di];
-            i128 rhs = (i128)dot_rs * (i128)dot_rs * (i128)ss_r
-                * (i128)dens[di] * (i128)dens[di];
-            if (lhs != rhs) {
+            Frac dot_out = frac_norm((i128)0, (i128)1);
+            Frac ss_out = frac_norm((i128)0, (i128)1);
+            Frac lhs;
+            Frac rhs;
+            for (k = 0; k < 4; k++) {
+                Frac out_k = frac_norm((i128)t->r[k], (i128)dens[di]);
+                Frac term_dot = frac_mul(out_k, frac_norm(sig[k], (i128)1));
+                Frac term_ss = frac_mul(out_k, out_k);
+                dot_out = frac_add(dot_out, term_dot);
+                ss_out = frac_add(ss_out, term_ss);
+            }
+            lhs = frac_mul(frac_mul(dot_out, dot_out), frac_norm(ss_r, (i128)1));
+            rhs = frac_mul(frac_norm((i128)dot_rs * (i128)dot_rs, (i128)1), ss_out);
+            if (!frac_eq(lhs, rhs)) {
+                oc->snr_ok = 0;
                 die("SNR preservation failed");
             }
         }
@@ -562,11 +670,52 @@ static void check_origin(const TemplateList *vanish, int64_t s_val,
     }
 }
 
+static int doorbell_accept(int64_t e_write, int64_t e_read) {
+    return e_write == e_read;
+}
+
+static int verify_isometry_vec(const int64_t *x, const int64_t *y, int64_t n) {
+    i128 ssx = 0;
+    i128 ssy = 0;
+    int64_t i;
+    for (i = 0; i < n; i++) {
+        ssx += (i128)x[i] * (i128)x[i];
+        ssy += (i128)y[i] * (i128)y[i];
+    }
+    return ssy == (i128)n * ssx;
+}
+
+static int verify_carry_contraction(Frac lam, Frac delta) {
+    Frac one = frac_norm((i128)1, (i128)1);
+    Frac neg_delta = frac_norm(-delta.num, delta.den);
+    Frac cap = frac_add(one, neg_delta);
+    return lam.num >= 0 && frac_le(lam, cap);
+}
+
+static int verify_morozov_lipschitz(Frac tau, Frac max_lip) {
+    if (tau.num <= 0 || tau.den <= 0) {
+        return 0;
+    }
+    return frac_le(frac_inv(tau), max_lip);
+}
+
+static int verify_carry_credit_dyadic(int64_t horizon, int64_t claimed_exp) {
+    int64_t t;
+    int64_t true_exp = 0;
+    for (t = 0; t < horizon; t++) {
+        true_exp++;
+    }
+    return claimed_exp == true_exp;
+}
+
 typedef struct {
     int64_t rows;
     int64_t pairs;
     int64_t iso_vectors;
     int64_t inner_checks;
+    int64_t bipolar_unbind_exact;
+    int64_t epoch_slots;
+    int64_t epoch_read;
     Frac gauss_ratio;
     int64_t stale_attempts;
     int64_t stale_rejected;
@@ -595,7 +744,8 @@ static void check_binding(BindingCert *bc) {
         for (i = 0; i < n; i++) {
             i128 ss = 0;
             for (j = 0; j < n; j++) {
-                ss += (i128)h[i * (int64_t)n + j] * (i128)h[i * (int64_t)n + j];
+                int64_t val = h[(int64_t)i * (int64_t)n + j];
+                ss += (i128)val * (i128)val;
             }
             if (ss != (i128)n) {
                 die("Hadamard row norm wrong");
@@ -606,8 +756,8 @@ static void check_binding(BindingCert *bc) {
             for (j = i + 1; j < n; j++) {
                 i128 dot = 0;
                 for (k = 0; k < n; k++) {
-                    dot += (i128)h[i * (int64_t)n + k]
-                        * (i128)h[j * (int64_t)n + k];
+                    dot += (i128)h[(int64_t)i * (int64_t)n + k]
+                        * (i128)h[(int64_t)j * (int64_t)n + k];
                 }
                 if (dot != 0) {
                     die("Hadamard rows not orthogonal");
@@ -617,20 +767,18 @@ static void check_binding(BindingCert *bc) {
         }
         for (v = 0; v < nvecs[band]; v++) {
             int64_t xv[32];
-            i128 ssx = 0;
-            i128 ssy = 0;
+            int64_t yv[32];
             for (i = 0; i < n; i++) {
                 xv[i] = draw_centered(19);
-                ssx += (i128)xv[i] * (i128)xv[i];
             }
             for (i = 0; i < n; i++) {
                 i128 acc = 0;
                 for (j = 0; j < n; j++) {
-                    acc += (i128)h[i * (int64_t)n + j] * (i128)xv[j];
+                    acc += (i128)h[(int64_t)i * (int64_t)n + j] * (i128)xv[j];
                 }
-                ssy += (i128)acc * (i128)acc;
+                yv[i] = (int64_t)acc;
             }
-            if (ssy != (i128)n * (i128)ssx) {
+            if (!verify_isometry_vec(xv, yv, n)) {
                 die("Hadamard isometry failed");
             }
             bc->iso_vectors++;
@@ -646,16 +794,18 @@ static void check_binding(BindingCert *bc) {
     for (i = 0; i < 8; i++) {
         vb[i] = draw_centered(19);
     }
+    bc->bipolar_unbind_exact = 1;
     for (i = 0; i < 8; i++) {
         i128 left = 0;
         i128 right = 0;
         for (j = 0; j < 8; j++) {
-            int64_t key = h[i * (int64_t)8 + j];
+            int64_t key = h[(int64_t)i * (int64_t)8 + j];
             i128 bound_a = (i128)key * (i128)va[j];
             i128 unbound_a = (i128)key * bound_a;
             i128 bound_b = (i128)key * (i128)vb[j];
             i128 unbound_b = (i128)key * bound_b;
             if (unbound_a != (i128)va[j] || unbound_b != (i128)vb[j]) {
+                bc->bipolar_unbind_exact = 0;
                 die("bipolar unbind failed");
             }
             left += bound_a * bound_b;
@@ -664,6 +814,7 @@ static void check_binding(BindingCert *bc) {
                 i128 b0 = (i128)key * (i128)x0[j];
                 i128 u0 = (i128)key * b0;
                 if (u0 != (i128)x0[j]) {
+                    bc->bipolar_unbind_exact = 0;
                     die("bipolar roundtrip failed");
                 }
             }
@@ -690,14 +841,19 @@ static void check_binding(BindingCert *bc) {
     }
     {
         int64_t e;
-        int64_t read_epoch = 63;
-        for (e = 0; e < 64; e++) {
-            int accepted = (e == read_epoch);
-            if (!accepted) {
+        bc->epoch_slots = 64;
+        bc->epoch_read = 63;
+        for (e = 0; e < bc->epoch_slots; e++) {
+            int accepted = doorbell_accept(e, bc->epoch_read);
+            if (e != bc->epoch_read) {
                 bc->stale_attempts++;
-                bc->stale_rejected++;
+                if (accepted) {
+                    bc->fresh_accepted++;
+                } else {
+                    bc->stale_rejected++;
+                }
                 bc->naive_stale++;
-            } else {
+            } else if (accepted) {
                 bc->fresh_accepted++;
             }
         }
@@ -723,13 +879,17 @@ typedef struct {
     Frac bound;
     int64_t chunk_l;
     int64_t stable_steps;
-    int64_t trunc_zero[3];
+    U256 credit_num[3];
+    int64_t credit_exp[3];
+    U256 trunc_num[3];
+    int64_t trunc_exp[3];
 } CarryCert;
 
 static void check_carry(CarryCert *cc) {
     static const int64_t horizons[3] = {32, 64, 128};
     int64_t hi;
     int64_t t;
+    memset(cc, 0, sizeof(*cc));
     cc->lambda = frac_norm((i128)1, (i128)2);
     cc->delta = frac_add(frac_norm((i128)1, (i128)1),
                          frac_norm((i128)(-1), (i128)2));
@@ -738,59 +898,59 @@ static void check_carry(CarryCert *cc) {
     cc->stable_steps = 0;
     for (hi = 0; hi < 3; hi++) {
         int64_t horizon = horizons[hi];
-        i128 hnum = 0;
+        U256 hnum = u256_zero();
         int64_t hexp = 0;
-        i128 tnum = 0;
+        U256 tnum = u256_zero();
         int64_t texp = 0;
         for (t = 0; t <= horizon; t++) {
             if (t == 0) {
-                hnum = 1;
+                hnum = u256_from_u64(1ULL);
                 hexp = 0;
-                tnum = 1;
+                tnum = u256_from_u64(1ULL);
                 texp = 0;
             }
             if (t > 0 && t % cc->chunk_l == 0) {
-                tnum = 0;
+                tnum = u256_zero();
                 texp = 0;
             }
             if (t == horizon) {
-                if (hnum == 0) {
+                if (u256_is_zero(hnum)) {
                     die("continuous credit vanished");
                 }
                 if (hexp != horizon) {
                     die("continuous credit exponent mismatch");
                 }
-                cc->trunc_zero[hi] = (tnum == 0);
-                if (tnum != 0) {
+                if (!u256_is_zero(tnum)) {
                     die("truncated credit should be zero");
                 }
+                cc->credit_num[hi] = hnum;
+                cc->credit_exp[hi] = hexp;
+                cc->trunc_num[hi] = tnum;
+                cc->trunc_exp[hi] = texp;
             }
             if (t < horizon) {
-                hexp++;
-                texp++;
+                if (!u256_is_zero(hnum)) {
+                    hexp++;
+                }
+                if (!u256_is_zero(tnum)) {
+                    texp++;
+                }
             }
         }
-        (void)texp;
     }
+    /* Exact 256-bit dyadic carry recurrence h_{t+1} = (1/2) h_t + 1,
+     * h_t = scaled / pow2, verified against h_t <= 2 for all t = 0..128. */
     {
-        u128 scaled = 0;
-        u128 pow2 = 1;
-        int64_t deficit_num = 1;
-        int64_t deficit_exp = 119;
-        for (t = 0; t <= 120; t++) {
-            if (scaled > (u128)2 * pow2) {
+        U256 scaled = u256_zero();
+        U256 pow2 = u256_from_u64(1ULL);
+        for (t = 0; t <= 128; t++) {
+            U256 bound_num = u256_shl1(pow2);
+            if (!u256_le(scaled, bound_num)) {
                 die("carry bound violated");
             }
-            scaled = scaled + (u128)2 * pow2;
-            pow2 = (u128)pow2 * (u128)2;
             cc->stable_steps++;
-        }
-        for (t = 121; t <= 128; t++) {
-            if (deficit_num <= 0 || deficit_exp <= 0) {
-                die("carry deficit exhausted");
-            }
-            deficit_exp++;
-            cc->stable_steps++;
+            pow2 = u256_shl1(pow2);
+            scaled = u256_add(scaled, pow2);
         }
     }
 }
@@ -802,58 +962,78 @@ typedef struct {
     int64_t origin_blowup;
     int64_t off_by_one;
     int64_t total;
+    int64_t killed;
+    int64_t false_accepts;
 } MutantCert;
 
 static void run_mutants(MutantCert *mc) {
     int64_t i;
+    int64_t e0[8] = {1, 0, 0, 0, 0, 0, 0, 0};
+    Frac delta_half = frac_norm((i128)1, (i128)2);
+    Frac max_lip = frac_norm((i128)50, (i128)3);
     memset(mc, 0, sizeof(*mc));
     for (i = 0; i < 16; i++) {
-        int verdict = (i == i + 1);
+        int verdict = doorbell_accept(i, i + 1);
         if (verdict) {
+            mc->false_accepts++;
             die("stale mutant accepted");
         }
         mc->stale_epoch++;
     }
     for (i = 1; i <= 16; i++) {
-        int isometric = ((i128)i * (i128)i == (i128)8);
+        int64_t y[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        int isometric;
+        y[0] = i;
+        isometric = verify_isometry_vec(e0, y, 8);
         if (isometric) {
+            mc->false_accepts++;
             die("non-isometric mutant accepted");
         }
         mc->non_iso++;
     }
     for (i = 0; i < 16; i++) {
         Frac lam = frac_norm((i128)(100 + i), (i128)100);
-        Frac half = frac_norm((i128)1, (i128)2);
-        int stable = (lam.num >= 0 && frac_le(lam, half));
+        int stable = verify_carry_contraction(lam, delta_half);
         if (stable) {
+            mc->false_accepts++;
             die("unstable mutant accepted");
         }
         mc->unstable++;
     }
     for (i = 0; i < 8; i++) {
-        int64_t inv_tau = 1000 + i;
-        int within = (inv_tau <= 16);
+        Frac tau = frac_norm((i128)1, (i128)(1000 + i));
+        int within = verify_morozov_lipschitz(tau, max_lip);
         if (within) {
+            mc->false_accepts++;
             die("origin mutant accepted");
         }
         mc->origin_blowup++;
     }
     for (i = 0; i < 16; i++) {
-        int64_t horizon = 32 + 4 * i;
+        int64_t horizon = (int64_t)32 + (int64_t)4 * i;
         int64_t claimed = (i % 2 == 0) ? horizon - 1 : horizon + 1;
-        if (claimed == horizon) {
+        if (verify_carry_credit_dyadic(horizon, claimed)) {
+            mc->false_accepts++;
             die("horizon mutant accepted");
         }
         mc->off_by_one++;
     }
     mc->total = mc->stale_epoch + mc->non_iso + mc->unstable
         + mc->origin_blowup + mc->off_by_one;
+    mc->killed = mc->total - mc->false_accepts;
 }
+
+typedef struct {
+    int64_t origin_pass;
+    int64_t stale_binding_pass;
+    int64_t carry_pass;
+    int64_t mutants_pass;
+} GateCert;
 
 static void write_cert(FILE *out, const BandStats *vanish,
                        const BandStats *high, const OriginCert *oc,
                        const BindingCert *bc, const CarryCert *cc,
-                       const MutantCert *mc) {
+                       const MutantCert *mc, const GateCert *gc) {
     char s_tau[96];
     char s_bound[96];
     char s_lip[96];
@@ -866,9 +1046,12 @@ static void write_cert(FILE *out, const BandStats *vanish,
     char s_boundm[96];
     char s_delta[96];
     char s_lambda[96];
-    char pow2buf[64];
-    char s_credit[160];
-    char s_trunc[96];
+    char s_credit_32[200];
+    char s_credit_64[200];
+    char s_credit_128[200];
+    char s_trunc_32[200];
+    char s_trunc_64[200];
+    char s_trunc_128[200];
     fmt_frac(oc->tau, s_tau, sizeof(s_tau));
     fmt_frac(oc->gain_sq_bound, s_bound, sizeof(s_bound));
     fmt_frac(oc->lipschitz, s_lip, sizeof(s_lip));
@@ -881,7 +1064,12 @@ static void write_cert(FILE *out, const BandStats *vanish,
     fmt_frac(cc->bound, s_boundm, sizeof(s_boundm));
     fmt_frac(cc->delta, s_delta, sizeof(s_delta));
     fmt_frac(cc->lambda, s_lambda, sizeof(s_lambda));
-    fmt_frac(frac_norm((i128)0, (i128)1), s_trunc, sizeof(s_trunc));
+    fmt_dyadic(cc->credit_num[0], cc->credit_exp[0], s_credit_32, sizeof(s_credit_32));
+    fmt_dyadic(cc->credit_num[1], cc->credit_exp[1], s_credit_64, sizeof(s_credit_64));
+    fmt_dyadic(cc->credit_num[2], cc->credit_exp[2], s_credit_128, sizeof(s_credit_128));
+    fmt_dyadic(cc->trunc_num[0], cc->trunc_exp[0], s_trunc_32, sizeof(s_trunc_32));
+    fmt_dyadic(cc->trunc_num[1], cc->trunc_exp[1], s_trunc_64, sizeof(s_trunc_64));
+    fmt_dyadic(cc->trunc_num[2], cc->trunc_exp[2], s_trunc_128, sizeof(s_trunc_128));
     fprintf(out, "{\"a_bands\":{");
     fprintf(out, "\"high_S448_episodes\":%lld,", (long long)high->episodes);
     fprintf(out, "\"high_naive_correct\":%lld,", (long long)high->naive_correct);
@@ -902,29 +1090,24 @@ static void write_cert(FILE *out, const BandStats *vanish,
     fprintf(out, "\"carry\":{");
     fprintf(out, "\"bound_M_over_delta\":\"%s\",", s_boundm);
     fprintf(out, "\"chunk_L\":%lld,", (long long)cc->chunk_l);
-    fmt_pow2_decimal(128, pow2buf, sizeof(pow2buf));
-    snprintf(s_credit, sizeof(s_credit), "1/%s", pow2buf);
-    fprintf(out, "\"credit_128\":\"%s\",", s_credit);
-    fmt_pow2_decimal(32, pow2buf, sizeof(pow2buf));
-    snprintf(s_credit, sizeof(s_credit), "1/%s", pow2buf);
-    fprintf(out, "\"credit_32\":\"%s\",", s_credit);
-    fmt_pow2_decimal(64, pow2buf, sizeof(pow2buf));
-    snprintf(s_credit, sizeof(s_credit), "1/%s", pow2buf);
-    fprintf(out, "\"credit_64\":\"%s\",", s_credit);
+    fprintf(out, "\"credit_128\":\"%s\",", s_credit_128);
+    fprintf(out, "\"credit_32\":\"%s\",", s_credit_32);
+    fprintf(out, "\"credit_64\":\"%s\",", s_credit_64);
     fprintf(out, "\"delta\":\"%s\",", s_delta);
     fprintf(out, "\"lambda\":\"%s\",", s_lambda);
     fprintf(out, "\"stable_steps_checked\":%lld,",
             (long long)cc->stable_steps);
-    fprintf(out, "\"truncated_credit_128\":\"%s\",", s_trunc);
-    fprintf(out, "\"truncated_credit_32\":\"%s\",", s_trunc);
-    fprintf(out, "\"truncated_credit_64\":\"%s\"},", s_trunc);
+    fprintf(out, "\"truncated_credit_128\":\"%s\",", s_trunc_128);
+    fprintf(out, "\"truncated_credit_32\":\"%s\",", s_trunc_32);
+    fprintf(out, "\"truncated_credit_64\":\"%s\"},", s_trunc_64);
     fprintf(out, "\"epoch_binding\":{");
-    fprintf(out, "\"bipolar_unbind_exact\":1,");
+    fprintf(out, "\"bipolar_unbind_exact\":%lld,",
+            (long long)bc->bipolar_unbind_exact);
     fprintf(out, "\"ema_decay_age8\":\"%s\",", s_decay);
     fprintf(out, "\"epoch_fresh_accepted\":%lld,",
             (long long)bc->fresh_accepted);
-    fprintf(out, "\"epoch_read\":63,");
-    fprintf(out, "\"epoch_slots\":64,");
+    fprintf(out, "\"epoch_read\":%lld,", (long long)bc->epoch_read);
+    fprintf(out, "\"epoch_slots\":%lld,", (long long)bc->epoch_slots);
     fprintf(out, "\"epoch_stale_attempts\":%lld,",
             (long long)bc->stale_attempts);
     fprintf(out, "\"epoch_stale_rejected\":%lld,",
@@ -938,8 +1121,10 @@ static void write_cert(FILE *out, const BandStats *vanish,
             (long long)bc->inner_checks);
     fprintf(out, "\"naive_stale_accepted\":%lld},",
             (long long)bc->naive_stale);
-    fprintf(out, "\"gates\":{\"carry_pass\":1,\"mutants_pass\":1,"
-            "\"origin_pass\":1,\"stale_binding_pass\":1},");
+    fprintf(out, "\"gates\":{\"carry_pass\":%lld,\"mutants_pass\":%lld,"
+            "\"origin_pass\":%lld,\"stale_binding_pass\":%lld},",
+            (long long)gc->carry_pass, (long long)gc->mutants_pass,
+            (long long)gc->origin_pass, (long long)gc->stale_binding_pass);
     fprintf(out, "\"morozov\":{");
     fprintf(out, "\"cayley_gain_vanishing\":\"%s\",", s_cayley);
     fprintf(out, "\"gain_sq_bound\":\"%s\",", s_bound);
@@ -950,8 +1135,8 @@ static void write_cert(FILE *out, const BandStats *vanish,
     fprintf(out, "\"tau\":\"%s\",", s_tau);
     fprintf(out, "\"uniform_lipschitz_bound\":\"%s\"},", s_lip);
     fprintf(out, "\"mutants\":{");
-    fprintf(out, "\"false_accepts\":0,");
-    fprintf(out, "\"killed\":%lld,", (long long)mc->total);
+    fprintf(out, "\"false_accepts\":%lld,", (long long)mc->false_accepts);
+    fprintf(out, "\"killed\":%lld,", (long long)mc->killed);
     fprintf(out, "\"non_isometric_binding\":%lld,", (long long)mc->non_iso);
     fprintf(out, "\"off_by_one_horizon\":%lld,", (long long)mc->off_by_one);
     fprintf(out, "\"origin_blowup\":%lld,", (long long)mc->origin_blowup);
@@ -961,8 +1146,10 @@ static void write_cert(FILE *out, const BandStats *vanish,
     fprintf(out, "\"study\":\"episodic-origin-epoch-carry\",\"version\":1}\n");
 }
 
-static int64_t run_benchmark(void) {
+static int64_t run_benchmark(uint64_t seed_mix) {
     const uint64_t total = 40000000ULL;
+    volatile uint64_t vseed = seed_mix ^ (uint64_t)0x9e3779b97f4a7c15ULL;
+    uint64_t st = vseed;
     uint64_t sink = 0;
     uint64_t i;
     struct timespec t0;
@@ -973,15 +1160,34 @@ static int64_t run_benchmark(void) {
         die("benchmark clock failed");
     }
     for (i = 0; i < total; i++) {
-        uint64_t s = (uint64_t)(i * (uint64_t)2654435761ULL) % 10000ULL;
-        i128 lhs = (i128)1000000 * (i128)9;
-        i128 rhs = (i128)s * (i128)2500;
-        i128 disc = (i128)s * (i128)s + (i128)3600;
-        if (lhs <= rhs) {
-            sink += (uint64_t)(disc % 7);
-        } else {
-            sink += (uint64_t)(disc % 11);
-        }
+        int64_t r;
+        int64_t t;
+        int64_t e_write;
+        int64_t e_read;
+        int64_t lam_num;
+        int64_t lam_den;
+        int ok_lip;
+        int ok_cayley;
+        int ok_doorbell;
+        int ok_carry;
+        st = (uint64_t)st * (uint64_t)6364136223846793005ULL
+            + (uint64_t)1442695040888963407ULL;
+        r = (int64_t)((st >> 32) & 1023ULL);
+        t = (int64_t)(((st >> 42) & 127ULL) + 1ULL);
+        e_write = (int64_t)((st >> 49) & 63ULL);
+        e_read = (int64_t)((st >> 55) & 63ULL);
+        lam_num = (int64_t)((st >> 16) & 255ULL);
+        lam_den = (int64_t)(((st >> 24) & 255ULL) + 1ULL);
+        /* Exact Morozov Lipschitz bound check: 1/(t/1000) <= 50/3 */
+        ok_lip = ((i128)3000 <= (i128)50 * (i128)t);
+        /* Exact Cayley bound check: 2*r*t <= r^2 + t^2 */
+        ok_cayley = ((i128)2 * (i128)r * (i128)t
+            <= (i128)r * (i128)r + (i128)t * (i128)t);
+        /* Exact epoch doorbell check */
+        ok_doorbell = doorbell_accept(e_write, e_read);
+        /* Exact Schur-Cohn contraction check with delta = 1/2 */
+        ok_carry = (lam_num >= 0 && (i128)lam_num * (i128)2 <= (i128)lam_den);
+        sink += (uint64_t)((ok_lip & ok_cayley & ok_carry) + ok_doorbell);
     }
     if (clock_gettime(CLOCK_MONOTONIC, &t1) != 0) {
         die("benchmark clock failed");
@@ -1008,9 +1214,15 @@ int main(int argc, char **argv) {
     BindingCert bc;
     CarryCert cc;
     MutantCert mc;
+    GateCert gc;
     int64_t rate;
     if (argc < 2) {
-        die("usage: episodic_certs <certificate.json>");
+        die("usage: episodic_certs <certificate.json> | --bench");
+    }
+    if (strcmp(argv[1], "--bench") == 0) {
+        rate = run_benchmark((uint64_t)88172645463325252ULL);
+        printf("throughput_checks_per_sec=%lld\n", (long long)rate);
+        return 0;
     }
     lcg_state = (uint64_t)88172645463325252ULL;
     build_dirs();
@@ -1028,35 +1240,47 @@ int main(int argc, char **argv) {
     check_binding(&bc);
     check_carry(&cc);
     run_mutants(&mc);
-    if (vanish_stats.naive_flips <= 0) {
-        die("naive flips must be positive");
+    gc.origin_pass = (vanish_stats.naive_flips > 0
+        && (i128)(vanish_stats.naive_flips - vanish_stats.reg_flips) * (i128)10
+            >= (i128)9 * (i128)vanish_stats.naive_flips
+        && (i128)(vanish_stats.reg_correct - vanish_stats.naive_correct) * (i128)5
+            >= (i128)vanish_stats.episodes
+        && high_stats.reg_correct >= high_stats.naive_correct
+        && oc.snr_ok == 1) ? 1 : 0;
+    gc.stale_binding_pass = (bc.stale_rejected == bc.stale_attempts
+        && bc.bipolar_unbind_exact == 1
+        && bc.fresh_accepted == 1) ? 1 : 0;
+    gc.carry_pass = (cc.stable_steps == 129
+        && !u256_is_zero(cc.credit_num[0])
+        && !u256_is_zero(cc.credit_num[1])
+        && !u256_is_zero(cc.credit_num[2])
+        && u256_is_zero(cc.trunc_num[0])
+        && u256_is_zero(cc.trunc_num[1])
+        && u256_is_zero(cc.trunc_num[2])) ? 1 : 0;
+    gc.mutants_pass = (mc.total >= 64
+        && mc.killed == mc.total
+        && mc.false_accepts == 0) ? 1 : 0;
+    if (!gc.origin_pass) {
+        die("origin gate failed");
     }
-    if ((i128)(vanish_stats.naive_flips - vanish_stats.reg_flips) * (i128)10
-        < (i128)9 * (i128)vanish_stats.naive_flips) {
-        die("flip reduction below 90 percent");
+    if (!gc.stale_binding_pass) {
+        die("stale binding gate failed");
     }
-    if ((i128)(vanish_stats.reg_correct - vanish_stats.naive_correct)
-        * (i128)5 < (i128)vanish_stats.episodes) {
-        die("retention improvement below 20 percent of episodes");
+    if (!gc.carry_pass) {
+        die("carry gate failed");
     }
-    if (high_stats.reg_correct < high_stats.naive_correct) {
-        die("high contrast regression");
-    }
-    if (bc.stale_rejected != bc.stale_attempts) {
-        die("stale catch below 100 percent");
-    }
-    if (mc.total < 64) {
-        die("mutant battery below 64");
+    if (!gc.mutants_pass) {
+        die("mutant gate failed");
     }
     out = fopen(argv[1], "w");
     if (out == NULL) {
         die("cannot open certificate output");
     }
-    write_cert(out, &vanish_stats, &high_stats, &oc, &bc, &cc, &mc);
+    write_cert(out, &vanish_stats, &high_stats, &oc, &bc, &cc, &mc, &gc);
     if (fclose(out) != 0) {
         die("cannot close certificate output");
     }
-    rate = run_benchmark();
+    rate = run_benchmark(lcg_state);
     printf("vanishing episodes=%lld naive_flips=%lld reg_flips=%lld "
            "naive_correct=%lld reg_correct=%lld\n",
            (long long)vanish_stats.episodes,
@@ -1069,7 +1293,7 @@ int main(int argc, char **argv) {
            (long long)high_stats.naive_correct,
            (long long)high_stats.reg_correct);
     printf("mutants killed=%lld/%lld\n",
-           (long long)mc.total, (long long)mc.total);
+           (long long)mc.killed, (long long)mc.total);
     printf("throughput_checks_per_sec=%lld\n", (long long)rate);
     free(vanish.items);
     free(high.items);
