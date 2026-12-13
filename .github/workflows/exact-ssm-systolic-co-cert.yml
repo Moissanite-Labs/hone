@@ -1,0 +1,24 @@
+name: Exact SSM and elastic systolic certificates
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "studies/exact-ssm-systolic-co-cert/**"
+      - ".github/workflows/exact-ssm-systolic-co-cert.yml"
+  push:
+    branches: [main]
+    paths:
+      - "studies/exact-ssm-systolic-co-cert/**"
+      - ".github/workflows/exact-ssm-systolic-co-cert.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh studies/exact-ssm-systolic-co-cert/check.sh
