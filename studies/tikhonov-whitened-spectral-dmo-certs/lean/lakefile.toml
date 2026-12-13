@@ -1,0 +1,6 @@
+name = "TikhonovDmoCert"
+defaultTargets = ["TikhonovDmoCert"]
+
+[[lean_lib]]
+name = "TikhonovDmoCert"
+moreLeanArgs = ["-DwarningAsError=true"]
