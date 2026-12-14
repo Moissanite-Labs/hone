@@ -1,0 +1,26 @@
+{
+  "schema": "hone-seals-v1",
+  "about": "Each seal fixes a byte prefix of a file. tools/verify_seal.py fails if any sealed prefix changes, which enforces docs/PREREGISTRATION.md section 7.2 (amendments are appended, never overwritten).",
+  "files": {
+    "docs/PREREGISTRATION.md": [
+      {
+        "label": "Base seal (H1-H14, Sections 1-7)",
+        "bytes": 35942,
+        "sha256": "9c006412158d58d0b05be96062cd007c85626c25ac2d5c96cd1e267e650d4c41",
+        "sealed_in": "commit 6de7e6f"
+      },
+      {
+        "label": "Addendum A (Layers 3-6, H15-H23)",
+        "bytes": 61422,
+        "sha256": "5d2dd1b886daf349f674a689e7c87aea8af093605dce8e85440a7a7a5c66fee7",
+        "sealed_in": "commit 5309587"
+      },
+      {
+        "label": "Addendum B (scope of the formal core)",
+        "bytes": 65106,
+        "sha256": "6802532a3d6ee527fa2661b5525e94c170c8f29ba8ae15486cf915a7bd0f1bac",
+        "sealed_in": "the commit that adds Addendum B"
+      }
+    ]
+  }
+}

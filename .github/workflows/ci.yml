@@ -59,3 +59,45 @@ jobs:
             exit 1
           fi
           echo "PASS: ${CLEAN}/${TOTAL} HoneCore theorems verified with literally [] axioms."
+
+      - name: Complete audit (every HoneCore declaration, no hand-written list)
+        working-directory: lean
+        run: |
+          set -euo pipefail
+          # Walks the compiled environment: fails if any declaration defined in a HoneCore
+          # module depends on an axiom, or if a HoneCore module imports beyond Init.
+          LEAN_NUM_THREADS=1 lake env lean AuditAll.lean
+
+  prereg-tools:
+    name: Sealed prefixes, gate registry and tool tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sealed pre-registration prefixes are byte-identical
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_REF="$PR_BASE_SHA"
+          elif [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            BASE_REF="$PUSH_BEFORE_SHA"
+          else
+            BASE_REF="HEAD~1"
+          fi
+          if ! git cat-file -e "${BASE_REF}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$BASE_REF"
+          fi
+          python3 tools/verify_seal.py --strict --base-ref "$BASE_REF"
+
+      - name: Tool tests (standard library only)
+        run: python3 -m unittest discover -s tools/tests -v
+
+      - name: Example ledger renders
+        run: python3 tools/gate_check.py prereg/examples/pilot_2026-12-10.json
