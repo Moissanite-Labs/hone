@@ -120,3 +120,18 @@ import HoneCore
 #print axioms HoneCore.Bedrock.layer_6_stop_all_ge_6
 #print axioms HoneCore.Bedrock.peeling_total_hypotheses_23
 #print axioms HoneCore.Bedrock.peeling_monotone_nonincreasing
+
+-- Module 7: SphereCoveringS3 (13 theorems — exact S³ global minimax covering, 600-cell & E₈ shaping)
+#print axioms HoneCore.SphereCovering.f4Codebook48_card
+#print axioms HoneCore.SphereCovering.f4Codebook48_norms_exact
+#print axioms HoneCore.SphereCovering.f4_witness_2110_exact_three_quarters
+#print axioms HoneCore.SphereCovering.f4_pell_deep_hole_239_99_99_41
+#print axioms HoneCore.SphereCovering.f4_deep_hole_orbit1_equidistant_zsqrt2
+#print axioms HoneCore.SphereCovering.f4_deep_hole_orbit2_equidistant_zsqrt2
+#print axioms HoneCore.SphereCovering.f4_chamber_half_bound
+#print axioms HoneCore.SphereCovering.f4_chamber_exact_minimax_universal
+#print axioms HoneCore.SphereCovering.cell600_tetrahedral_deep_hole_zsqrt5
+#print axioms HoneCore.SphereCovering.cell600_covering_exceeds_85_and_81_pct
+#print axioms HoneCore.SphereCovering.d4_shell3_lifts_f4_deep_holes_above_85_pct
+#print axioms HoneCore.SphereCovering.e8_equal_rate_vs_two_bit_shaping_exact
+#print axioms HoneCore.SphereCovering.hone0_scale2_exact_byte_footprints
