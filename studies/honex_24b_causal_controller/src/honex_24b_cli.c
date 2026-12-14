@@ -637,8 +637,15 @@ static inline int sliding_qsel_step(SlidingQSelCtrl *c, float margin) {
 }
 
 static int cmd_bench(uint64_t n_steps) {
-    int64_t *margins_q32 = (int64_t *)malloc(n_steps * sizeof(int64_t));
-    float *margins_f32 = (float *)malloc(n_steps * sizeof(float));
+    const uint64_t max_bench_steps = UINT64_C(100000000);
+    if (n_steps == 0U || n_steps > max_bench_steps ||
+        n_steps > (uint64_t)(SIZE_MAX / sizeof(int64_t))) {
+        fprintf(stderr, "ERROR: n_steps out of supported range [1, %" PRIu64 "]\n", max_bench_steps);
+        return 2;
+    }
+    const size_t n_alloc = (size_t)n_steps;
+    int64_t *margins_q32 = (int64_t *)malloc(n_alloc * sizeof(int64_t));
+    float *margins_f32 = (float *)malloc(n_alloc * sizeof(float));
     if (!margins_q32 || !margins_f32) {
         fprintf(stderr, "ERROR: allocation failed in bench\n");
         free(margins_q32);
@@ -836,9 +843,11 @@ int main(int argc, char **argv) {
         uint64_t n_steps = UINT64_C(1000000);
         if (argc >= 3) {
             char *endptr = NULL;
+            errno = 0;
             unsigned long long parsed = strtoull(argv[2], &endptr, 10);
-            if (endptr == argv[2] || *endptr != '\0' || parsed == 0ULL) {
-                fprintf(stderr, "ERROR: invalid n_steps: %s\n", argv[2]);
+            if (argv[2][0] == '-' || errno == ERANGE || endptr == argv[2] ||
+                *endptr != '\0' || parsed == 0ULL || parsed > 100000000ULL) {
+                fprintf(stderr, "ERROR: invalid n_steps (expected 1..100000000): %s\n", argv[2]);
                 return 2;
             }
             n_steps = (uint64_t)parsed;
