@@ -1,0 +1,7 @@
+name = "HoneX24CausalCert"
+version = "0.1.0"
+defaultTargets = ["HoneX24CausalCert"]
+
+[[lean_lib]]
+name = "HoneX24CausalCert"
+moreLeanArgs = ["-DwarningAsError=true"]

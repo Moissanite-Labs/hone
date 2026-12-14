@@ -1,0 +1,44 @@
+name: HoneX24 24-Byte Causal Controller Verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'studies/honex_24b_causal_controller/**'
+      - '.github/workflows/verify-honex-24b.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'studies/honex_24b_causal_controller/**'
+      - '.github/workflows/verify-honex-24b.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-honex-24b:
+    name: C11 Parity, 6-Regime Benchmark, 22 Mutants & Lean 4.36.0
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install SHA-256-verified Lean 4.36.0 toolchain
+        run: |
+          set -euo pipefail
+          LEAN_URL="https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst"
+          EXPECTED_TAR_SHA="2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"
+          EXPECTED_BIN_SHA="db7f559d05795e7af52e42bc966c90240a39dcb9712161c54c97afa546e20c00"
+          curl -fsSL "$LEAN_URL" -o /tmp/lean-4.36.0-linux.tar.zst
+          echo "${EXPECTED_TAR_SHA}  /tmp/lean-4.36.0-linux.tar.zst" | sha256sum -c -
+          mkdir -p "$HOME/.local/lean-4.36.0"
+          tar --use-compress-program=unzstd -xf /tmp/lean-4.36.0-linux.tar.zst -C "$HOME/.local/lean-4.36.0" --strip-components=1
+          echo "${EXPECTED_BIN_SHA}  $HOME/.local/lean-4.36.0/bin/lean" | sha256sum -c -
+          echo "$HOME/.local/lean-4.36.0/bin" >> "$GITHUB_PATH"
+
+      - name: Verify C11, 5-way Python parity, 6-regime benchmark, 22 mutants & Lean 4.36.0
+        run: |
+          set -euo pipefail
+          gcc --version
+          python3 --version
+          bash studies/honex_24b_causal_controller/check.sh
