@@ -6,6 +6,8 @@ The serving format stores one 12- or 16-bit word per eight weights, one FP32 sca
 
 [`FINDINGS.md`](FINDINGS.md) gives the byte counts, the held-out comparison and the cost of refreshing a routed readout. The fractions in [`rotation.json`](rotation.json) are the measurements; the printed tables round them. The 24 MiB figure is a **capacity limit on packed projections**, not process RSS and not a claim that every cache line survives a token step.
 
+The [continuous-weight comparison](CONTINUOUS-PTQ.md) starts instead from an FP16 checkpoint and separates post-training quantization from training a smaller decoder from scratch.
+
 ## Check the measurements
 
 From this directory, the frozen-result verifier needs only Python's standard library. It independently solves the byte-allocation problem, checks the witness for every point on the frontier, checks the decision against the controls, and compares full-logit digests across builds.
