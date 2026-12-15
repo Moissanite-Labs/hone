@@ -17,6 +17,36 @@ The earlier transcode had no continuous master. Here the starting point is the F
 
 The shifted codebook with a wide Hadamard rotation beats uniform INT2 and rectangular E8 on PPL and KL. Scoring each word with a measured training-input Gram block plus 0.15 I brings PPL down to 5,406.277, still far from the FP16 reference at 36.965. Uniform INT2 retains more of the reference's top tokens. The Gram-weighted search took 40.543 s to quantize; that time is outside the scoring energy column.
 
+## Blockwise error feedback
+
+At the same damping, shifted E8P16 scores 120.510 PPL against 157.165 for rectangular E8 and 190.770 for uniform INT2. It also has the lowest KL of the three. **Verdict: PARTIAL.** The pass condition was to beat both controls on PPL and KL and score below 60 PPL. Even the best damping in the sweep does not reach 100.
+
+We kept the FP16 checkpoint, row-scale search, wide Hadamard rotation and 8,192 test targets fixed. For each group of projections that shares an input, we estimated the full input Gram matrix on 128 separate 512-token windows of WikiText-2 **train**. We added `a * mean(diag(H))` to the diagonal, chose each eight-weight word under its conditional quadratic cost, then propagated its residual into the unquantized columns. The 0.01 rows are the matched comparison; the other two shifted-codebook rows vary damping only. The near-zero arm still has damping.
+
+| Arm | Damping (a) | Test PPL | KL (nats/target) | Top-1 / 8,192 | Quantization (s) |
+|---|---:|---:|---:|---:|---:|
+| FP16 | n/a | 36.965 | 0 | 8,192 | n/a |
+| Uniform INT2 | 0.01 | 190.770 | 1.750120 | 3,361 | 41.764 |
+| Ternary | 0.01 | 1,112.374 | 3.461098 | 1,740 | 10.725 |
+| Rect-E8 | 0.01 | 157.165 | 1.519920 | 3,539 | 42.417 |
+| Shifted E8P16 | 0.000001 | 170.530 | 1.608808 | 3,529 | 43.369 |
+| Shifted E8P16 | 0.01 | 120.510 | 1.253811 | 3,932 | 42.905 |
+| Shifted E8P16 | 0.15 | 111.308 | 1.174345 | 3,748 | 43.281 |
+
+Moving from 0.01 to 0.15 lowers PPL and KL but loses 184 top-token matches. The best PPL is 48.57 times lower than the earlier 5,406.277 without feedback. That comparison also changes the calibration set and Hessian treatment; it does not isolate error feedback. Neither run changes the separate QAT result.
+
+| Arm | Damping (a) | Quant avg W | Quant Wh | Score avg W | Score Wh | Score J/target |
+|---|---:|---:|---:|---:|---:|---:|
+| FP16 | n/a | n/a | n/a | 40.778 | 0.019815 | 0.00870766 |
+| Uniform INT2 | 0.01 | 70.453 | 0.817330 | 67.235 | 0.017138 | 0.00753125 |
+| Ternary | 0.01 | 59.124 | 0.176137 | 66.719 | 0.016650 | 0.00731700 |
+| Rect-E8 | 0.01 | 70.443 | 0.829985 | 68.883 | 0.017125 | 0.00752559 |
+| Shifted E8P16 | 0.000001 | 71.109 | 0.856654 | 68.832 | 0.017099 | 0.00751435 |
+| Shifted E8P16 | 0.01 | 70.761 | 0.843333 | 68.944 | 0.017183 | 0.00755103 |
+| Shifted E8P16 | 0.15 | 70.958 | 0.853089 | 68.309 | 0.017661 | 0.00776129 |
+
+One L4 ran for 272 s at $0.80/hour: an estimated $0.06044444, not an invoice. The NVML windows cover 236.859 s at a time-weighted 69.917 W, or 4.600111 Wh including calibration (0.100912 Wh). We did not meter the whole job. [Full-precision arm measurements](blockwise-ptq.csv) separate quantization from scoring; the per-arm compute estimates count those two windows only. No checkpoint is included (`WEIGHTS=0`).
+
 ## Training from the same initialization
 
 | Arm | Validation loss | Validation PPL | Training tokens/s | Avg W | J/train token | Wh, training |
