@@ -1,0 +1,68 @@
+{
+  "core.blocks.0.attn.wq": {
+    "1024": {
+      "arms": {
+        "int2": {
+          "mse": "221376332857542041/2361183241434822606848",
+          "numerator_step": 234881024
+        },
+        "rect": {
+          "mse": "199935890524472729/2361183241434822606848",
+          "numerator_step": 234881024
+        },
+        "shift": {
+          "mse": "173108822515123609/2361183241434822606848",
+          "numerator_step": 226492416
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    }
+  },
+  "core.blocks.3.attn.wv": {
+    "1024": {
+      "arms": {
+        "int2": {
+          "mse": "251789029607287285/2361183241434822606848",
+          "numerator_step": 234881024
+        },
+        "rect": {
+          "mse": "225688065635166709/2361183241434822606848",
+          "numerator_step": 243269632
+        },
+        "shift": {
+          "mse": "190583627401734645/2361183241434822606848",
+          "numerator_step": 234881024
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    }
+  },
+  "core.blocks.5.ffn.w_gate": {
+    "1024": {
+      "arms": {
+        "int2": {
+          "mse": "240296194945430795/2361183241434822606848",
+          "numerator_step": 243269632
+        },
+        "rect": {
+          "mse": "215924563755431179/2361183241434822606848",
+          "numerator_step": 251658240
+        },
+        "shift": {
+          "mse": "182650495019775243/2361183241434822606848",
+          "numerator_step": 243269632
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    }
+  }
+}
