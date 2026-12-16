@@ -53,7 +53,7 @@ cmp -s "$STUDY_DIR/certificate.json" "$TMPDIR_WORK/c_san.json"
 "$TMPDIR_WORK/tikhonov_dmo_cert_san" --bench
 echo "PASS: C11 ASan/UBSan byte-identical and --bench verified"
 
-echo "[5/6] Pure-Init Lean 4 build, 45/45 literal [] axiom audit, and leanchecker --fresh"
+echo "[5/6] Pure-Init Lean 4 build, 143/143 literal [] axiom audit, and leanchecker --fresh"
 flock "${LEAN_BUILD_LOCK:-/tmp/lean_build.lock}" bash -lc '
   set -euo pipefail
   cd "$1"
@@ -64,8 +64,8 @@ flock "${LEAN_BUILD_LOCK:-/tmp/lean_build.lock}" bash -lc '
   TOTAL="$(printf "%s\n" "$OUT" | grep -c "^'\''TikhonovDmoCert\." || true)"
   CLEAN="$(printf "%s\n" "$OUT" | grep -c "does not depend on any axioms$" || true)"
   BAD="$(printf "%s\n" "$OUT" | grep -c "depends on axioms:" || true)"
-  if [ "$TOTAL" -ne 45 ] || [ "$CLEAN" -ne 45 ] || [ "$BAD" -ne 0 ]; then
-    echo "ERROR: Expected 45/45 literal-[]-axiom theorems, got clean=${CLEAN} total=${TOTAL} bad=${BAD}" >&2
+  if [ "$TOTAL" -ne 143 ] || [ "$CLEAN" -ne 143 ] || [ "$BAD" -ne 0 ]; then
+    echo "ERROR: Expected 143/143 literal-[]-axiom theorems, got clean=${CLEAN} total=${TOTAL} bad=${BAD}" >&2
     exit 1
   fi
   lake env leanchecker --fresh TikhonovDmoCert

@@ -2,7 +2,7 @@
 
 Calibrating a quantised layer strictly against an empirical activation covariance $H \succeq 0$ can drive calibration MSE $\operatorname{tr}(\Delta H \Delta^\top)$ to zero while leaving out-of-distribution amplification along $\ker(H)$ completely unbounded. In weight-tied or looped architectures, a closely related blind spot shows up twice: first across passes when a single loop's Hessian $H^{(1)}$ hides curvature living in $H^{(2)}$, and second in the depth-marginalisation objective itself, where minimising expected per-depth cross-entropy penalises genuine multi-depth specialisation by a strictly positive KL divergence $\mathrm{KL}(\pi \| r) > 0$.
 
-This study packages exact, machine-checked certificates for both operators and their coupling across four independent verification layers: a standalone Pure-`Init` Lean 4.36.0 proof module (`45/45` exported theorems with literally `[]` axioms, checked by `leanchecker --fresh`), an exact rational Python verifier (`int` and `fractions.Fraction`, zero floats, zero bare `assert`s, three isolated `-I` modes), a strict ISO C11 verifier and benchmark kernel (`-O3` and ASan/UBSan, byte-identical JSON certificate output), and a 68-mutant runtime kill suite.
+This study packages exact, machine-checked certificates for both operators and their coupling across four independent verification layers: a standalone Pure-`Init` Lean 4.36.0 proof module (`143/143` exported theorems with literally `[]` axioms, checked by `leanchecker --fresh`), an exact rational Python verifier (`int` and `fractions.Fraction`, zero floats, zero bare `assert`s, three isolated `-I` modes), a strict ISO C11 verifier and benchmark kernel (`-O3` and ASan/UBSan, byte-identical JSON certificate output), and a 68-mutant runtime kill suite.
 
 ## Prior Art and Scope
 
@@ -53,7 +53,7 @@ All numbers below come directly from `./check.sh` on Lean `v4.36.0`, Python 3, a
 
 | Layer | What is verified | Measured result |
 | --- | --- | --- |
-| Lean 4 (`lean/TikhonovDmoCert.lean`) | Pure-`Init`, `-DwarningAsError=true`, `VerifyAxioms.lean`, `leanchecker --fresh` | `45/45` exported theorems with literally `[]` axioms, `0` warnings, `leanchecker --fresh` exit `0` |
+| Lean 4 (`lean/TikhonovDmoCert.lean`) | Pure-`Init`, `-DwarningAsError=true`, `VerifyAxioms.lean`, `leanchecker --fresh` | `143/143` exported theorems with literally `[]` axioms, `0` warnings, `leanchecker --fresh` exit `0` |
 | Python (`python/verify_tikhonov_dmo.py`) | `56` exact rational Sylvester-minor, identity, and witness checks across `-I -B`, `-I -O -B`, `-I -B -W error` | Byte-identical to `certificate.json` in all 3 modes |
 | C11 (`src/tikhonov_dmo_cert.c`) | `-std=c11 -Wall -Wextra -Werror -pedantic` under `-O3` and `-O1 -fsanitize=address,undefined` | Byte-identical to `certificate.json`; identical `bench_sink=2087463.108399` |
 | C11 `--bench` (`-O3`, 8×8 Cholesky + power iteration) | Whitened Rayleigh certs (`res=7.25e-12`, `cholesky_ok=1`), dual-loop balancer (`cholesky_ok=1`), DMO evaluator | `193.9k` Rayleigh certs/s, `2.00M` dual-loop balances/s, `18.57M` DMO evals/s |
@@ -68,8 +68,8 @@ Selected exact values recorded in `certificate.json`:
 
 ## File Layout
 
-- `lean/TikhonovDmoCert.lean` — standalone Pure-`Init` Lean 4.36.0 proof module (`45` exported theorems, literally `[]` axioms).
-- `lean/VerifyAxioms.lean` — `#print axioms` audit covering all `45` exported theorems.
+- `lean/TikhonovDmoCert.lean` — standalone Pure-`Init` Lean 4.36.0 proof module (`143` exported theorems, literally `[]` axioms).
+- `lean/VerifyAxioms.lean` — `#print axioms` audit covering all `143` exported theorems.
 - `lean/lakefile.toml`, `lean/lean-toolchain`, `lean/lake-manifest.json` — pinned `leanprover/lean4:v4.36.0` build manifest.
 - `python/verify_tikhonov_dmo.py` — exact `int`/`Fraction` verifier emitting canonical `certificate.json`.
 - `src/tikhonov_dmo_cert.c` — strict ISO C11 verifier (byte-identical JSON) and `--bench` numerical kernel.
