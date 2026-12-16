@@ -1,0 +1,44 @@
+name: Episodic Origin Epoch Carry Verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'studies/episodic-origin-epoch-carry-certs/**'
+      - '.github/workflows/verify-episodic-origin-epoch-carry-certs.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'studies/episodic-origin-epoch-carry-certs/**'
+      - '.github/workflows/verify-episodic-origin-epoch-carry-certs.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-episodic-origin-epoch-carry-certs:
+    name: Python/C11 Parity, Lean 4.36.0 & Axiom Audit
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install SHA-256-verified Lean 4.36.0 toolchain
+        run: |
+          set -euo pipefail
+          LEAN_URL="https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst"
+          EXPECTED_TAR_SHA="2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"
+          EXPECTED_BIN_SHA="db7f559d05795e7af52e42bc966c90240a39dcb9712161c54c97afa546e20c00"
+          curl -fsSL "$LEAN_URL" -o /tmp/lean-4.36.0-linux.tar.zst
+          echo "${EXPECTED_TAR_SHA}  /tmp/lean-4.36.0-linux.tar.zst" | sha256sum -c -
+          mkdir -p "$HOME/.local/lean-4.36.0"
+          tar --use-compress-program=unzstd -xf /tmp/lean-4.36.0-linux.tar.zst -C "$HOME/.local/lean-4.36.0" --strip-components=1
+          echo "${EXPECTED_BIN_SHA}  $HOME/.local/lean-4.36.0/bin/lean" | sha256sum -c -
+          echo "$HOME/.local/lean-4.36.0/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Python/C11 parity, Lean build and axiom audit
+        run: |
+          set -euo pipefail
+          gcc --version
+          python3 --version
+          bash studies/episodic-origin-epoch-carry-certs/check.sh
