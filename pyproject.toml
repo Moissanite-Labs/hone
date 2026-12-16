@@ -12,6 +12,7 @@ requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",
     "torch>=2.1",
+    "safetensors>=0.5",
 ]
 
 [project.optional-dependencies]
@@ -20,9 +21,14 @@ dev = [
     "datasets>=2.18",
     "tokenizers>=0.15",
 ]
+telemetry = ["nvidia-ml-py>=12"]
+test = ["pytest>=8"]
 
 [tool.setuptools.packages.find]
-include = ["hone*", "benchmarks*"]
+include = ["hone*", "honex*", "benchmarks*"]
 
 [tool.setuptools.package-data]
 hone = ["csrc/*.c", "csrc/*.h"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
