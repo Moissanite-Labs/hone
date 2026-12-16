@@ -1,0 +1,6 @@
+name = "episodic-origin-epoch-carry-certs"
+defaultTargets = ["EpisodicOriginEpochCarryCert"]
+
+[[lean_lib]]
+name = "EpisodicOriginEpochCarryCert"
+moreLeanArgs = ["-DwarningAsError=true"]
