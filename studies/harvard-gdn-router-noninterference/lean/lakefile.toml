@@ -1,0 +1,6 @@
+name = "HarvardGdnRouterCert"
+defaultTargets = ["HarvardGdnRouterCert"]
+
+[[lean_lib]]
+name = "HarvardGdnRouterCert"
+moreLeanArgs = ["-DwarningAsError=true"]
