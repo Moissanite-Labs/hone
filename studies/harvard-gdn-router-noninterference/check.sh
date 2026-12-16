@@ -36,7 +36,10 @@ sha256sum certificate.json
         "$tmp/axioms" | sort >"$tmp/verified"
     cmp "$tmp/expected" "$tmp/verified"
     count=$(wc -l <"$tmp/verified")
-    test "$count" -ge 28
+    # The study claims 49 exported theorems. The expected list is derived from
+    # the same Lean file under audit, so pin the claimed total here: a quiet
+    # reduction of the file must not still pass.
+    test "$count" -eq 49
     echo "$count theorems with empty axiom lists"
     lake env python3 -I -B - <<'PY'
 import resource
