@@ -4,22 +4,22 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Hone: a contractive refinement engine for local intelligence</title>
-  <meta name="description" content="Hone tests whether a small, cache-resident refinement loop can beat dense Transformers on local devices. 23 pre-registered falsifiable hypotheses, 103 machine-checked Lean theorems with zero axioms." />
+  <meta name="description" content="Hone tests whether a small, cache-resident refinement loop can beat dense Transformers on local devices. 23 pre-registered falsifiable hypotheses, 116 machine-checked Lean theorems with zero axioms." />
   <meta name="theme-color" content="#04060b" />
   <meta property="og:title" content="Hone: contractive refinement for local intelligence" />
-  <meta property="og:description" content="23 pre-registered hypotheses. 103 zero-axiom Lean theorems. One question: can a small loop that thinks until it settles beat a tall stack that thinks once?" />
+  <meta property="og:description" content="23 pre-registered hypotheses. 116 zero-axiom Lean theorems. One question: can a small loop that thinks until it settles beat a tall stack that thinks once?" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://moissanite-labs.github.io/hone/" />
   <meta property="og:image" content="https://moissanite-labs.github.io/hone/og-architecture.png" />
   <meta property="og:image:type" content="image/png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Hone: contractive refinement for local intelligence. 23 pre-registered hypotheses, 103 zero-axiom Lean theorems." />
+  <meta property="og:image:alt" content="Hone: contractive refinement for local intelligence. 23 pre-registered hypotheses, 116 zero-axiom Lean theorems." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Hone: contractive refinement for local intelligence" />
-  <meta name="twitter:description" content="23 pre-registered hypotheses. 103 zero-axiom Lean theorems. One question: can a small loop that thinks until it settles beat a tall stack that thinks once?" />
+  <meta name="twitter:description" content="23 pre-registered hypotheses. 116 zero-axiom Lean theorems. One question: can a small loop that thinks until it settles beat a tall stack that thinks once?" />
   <meta name="twitter:image" content="https://moissanite-labs.github.io/hone/og-architecture.png" />
-  <meta name="twitter:image:alt" content="Hone: contractive refinement for local intelligence. 23 pre-registered hypotheses, 103 zero-axiom Lean theorems." />
+  <meta name="twitter:image:alt" content="Hone: contractive refinement for local intelligence. 23 pre-registered hypotheses, 116 zero-axiom Lean theorems." />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -49,6 +49,7 @@
       <a href="#bedrock">Bedrock</a>
       <a href="#proofs">Proofs</a>
       <a href="#roadmap">Roadmap</a>
+      <a href="#studies">Studies</a>
     </nav>
     <a class="btn btn-ghost btn-sm" href="https://github.com/Moissanite-Labs/hone" target="_blank" rel="noopener">
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
@@ -82,7 +83,7 @@
 
         <dl class="stat-row">
           <div class="stat"><dt>Falsifiable hypotheses</dt><dd><span class="count" data-to="23">0</span></dd></div>
-          <div class="stat"><dt>Lean theorems proved</dt><dd><span class="count" data-to="103">0</span><small>/103</small></dd></div>
+          <div class="stat"><dt>Lean theorems proved</dt><dd><span class="count" data-to="116">0</span><small>/116</small></dd></div>
           <div class="stat"><dt>Axioms assumed</dt><dd><span class="mono">[ ]</span></dd></div>
           <div class="stat"><dt>Strata until bedrock</dt><dd><span class="count" data-to="6">0</span></dd></div>
         </dl>
@@ -395,7 +396,7 @@
     <section class="section" id="proofs">
       <div class="section-head">
         <p class="kicker">06 · Machine-checked core</p>
-        <h2>103 theorems. <span class="hl">Zero axioms.</span> Not even the usual three.</h2>
+        <h2>116 theorems. <span class="hl">Zero axioms.</span> Not even the usual three.</h2>
         <p class="section-lede">
           Before spending a single GPU hour, the algebra behind every mechanism is proved in
           plain Lean 4.36.0: no Mathlib, no <span class="mono">sorry</span>, and no
@@ -423,7 +424,7 @@
           </div>
           <pre class="term-body mono" id="term"><span class="t-prompt">$</span> LEAN_NUM_THREADS=1 lake env lean VerifyAxioms.lean</pre>
           <div class="term-foot mono">
-            <span id="term-count">0</span>/103 &nbsp;<span class="c-dim">does not depend on any axioms</span>
+            <span id="term-count">0</span>/116 &nbsp;<span class="c-dim">does not depend on any axioms</span>
             <div class="term-bar-progress"><span id="term-progress"></span></div>
           </div>
         </div>
@@ -476,17 +477,17 @@
           <div class="tl-body">
             <header><span class="tl-stage mono">SCALE-0</span><span class="tag tag-green">Complete</span></header>
             <h4>Formal core &amp; exact oracles</h4>
-            <p>CPU only, 0 GPU hours. 103/103 zero-axiom Lean theorems across H1–H23 and the Layer-6 stop sign. Next: bit-exact C11 kernel parity against exact-integer oracles.</p>
+            <p>CPU only, 0 GPU hours. 116/116 zero-axiom Lean theorems across H1–H23, the Layer-6 stop sign, and the S3 sphere-covering bounds. The bit-exact C11 SRAM kernel and its parity tests landed with the Scale-1 pilot below.</p>
             <p class="tl-meta mono">rebuild &lt; 1 s · &lt; 400 MiB RAM</p>
           </div>
         </li>
         <li class="tl next">
           <div class="tl-node"></div>
           <div class="tl-body">
-            <header><span class="tl-stage mono">SCALE-1</span><span class="tag tag-amber">Pre-registered</span></header>
+            <header><span class="tl-stage mono">SCALE-1</span><span class="tag tag-amber">Pilot landed</span></header>
             <h4>15M–30M ablation ladder</h4>
-            <p>H1–H14 tested one at a time against a matched RMSNorm / RoPE / SwiGLU / GQA Transformer and their nulls, five seeds each, Holm-corrected. Then pairwise "do they break each other?" seam audits.</p>
-            <p class="tl-meta mono">~300–600 H100-eq GPU hours</p>
+            <p>A single-seed pilot has run: 19.66M tokens per arm at seed 42, scored strictly against the registered gates with every deviation logged in the results document. The full ladder (five seeds at the registered horizon, Holm-corrected) still lies ahead.</p>
+            <p class="tl-meta mono">pilot: 4 H200 jobs · 9,668 s · full ladder ~300–600 H100-eq GPU hours</p>
           </div>
         </li>
         <li class="tl">
@@ -519,6 +520,77 @@
       </ol>
     </section>
 
+    <!-- ───────────── STUDIES ───────────── -->
+    <section class="section" id="studies">
+      <div class="section-head">
+        <p class="kicker">08 · Certificate studies and tools</p>
+        <h2>Landed work, <span class="hl">checked end to end.</span></h2>
+        <p class="section-lede">
+          Each card below is work now on main. The studies pair Lean certificates with exact
+          Python oracles and C11 replays over the same inputs. Each study document states which
+          of its checks run in hosted CI and which run locally. Numbers are exact rationals or
+          fixed-width integers unless a card says otherwise.
+        </p>
+      </div>
+
+      <div class="walls">
+        <article class="wall">
+          <span class="wall-n">01</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/blob/main/docs/ENGINE_AND_SCALE1_RESULTS.md" target="_blank" rel="noopener">Scale-1 engine pilot</a></h4>
+          <p class="wall-src">hone/ · benchmarks/</p>
+          <p>The H1-H14 engine in Python, with a C11 SRAM lookup table kernel packaged into the wheel. A single-seed pilot at 19.66M tokens per arm, scored strictly against the pre-registration.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">02</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/tools" target="_blank" rel="noopener">Seal ledger and gate checker</a></h4>
+          <p class="wall-src">tools/ · prereg/</p>
+          <p>Sealed text verified byte for byte against a trusted base revision, an append-only ledger, and a mechanical scorer for the registered gates.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">03</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/s3_covering_and_hone0_v2" target="_blank" rel="noopener">S3 sphere covering</a></h4>
+          <p class="wall-src">studies/s3_covering_and_hone0_v2/</p>
+          <p>Exact sphere-covering bounds proved in the core Lean library (13 theorems, taking the audited total to 116), plus a certified 600-cell antipodal bound of 120.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">04</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/kernels/sixhundred_cell_c11" target="_blank" rel="noopener">600-cell kernel</a></h4>
+          <p class="wall-src">kernels/sixhundred_cell_c11/</p>
+          <p>A standalone C11 GEMV kernel at 2.0000 bits per weight with a 1 KiB lookup table. The scalar path runs under ASan, UBSan, and TSan on every pull request.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">05</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/s5_irrep_v2_readout_cure" target="_blank" rel="noopener">S5 irrep readout cure</a></h4>
+          <p class="wall-src">studies/s5_irrep_v2_readout_cure/</p>
+          <p>A 421K-parameter S5-irrep router with a mixed INT8 and INT4 readout. Packed recipes round-trip from raw bytes and are evaluated again after unpacking.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">06</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/braided-mla-rope-flash-lean" target="_blank" rel="noopener">Braided MLA-RoPE</a></h4>
+          <p class="wall-src">studies/braided-mla-rope-flash-lean/</p>
+          <p>MLA-RoPE non-commutativity and projective online-softmax merge invariance in exact rationals, with gauged multi-tile folds checked against direct attention.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">07</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/exact-quant-stability-cayley-gap" target="_blank" rel="noopener">Quantisation stability</a></h4>
+          <p class="wall-src">studies/exact-quant-stability-cayley-gap/</p>
+          <p>Exact stability checks between grid points find instabilities a centre-only check misses. Both local spectral endpoints sharpen the Cayley mixing gap bounds.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">08</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/exact-ssm-systolic-co-cert" target="_blank" rel="noopener">SSM systolic co-certificate</a></h4>
+          <p class="wall-src">studies/exact-ssm-systolic-co-cert/</p>
+          <p>Quantised state feedback, systolic issue rate, and Q15 writeback certified together. Python and C11 replay the same 105,601 answers byte for byte.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">09</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/honex_24b_causal_controller" target="_blank" rel="noopener">HoneX24 budget controller</a></h4>
+          <p class="wall-src">studies/honex_24b_causal_controller/</p>
+          <p>A 24-byte strictly causal budget controller in C11 fixed point, with byte-identical Python parity and 40 Lean certificates (7 with no axioms, 33 with propext only).</p>
+        </article>
+      </div>
+    </section>
+
     <!-- ───────────── PRINCIPLES ───────────── -->
     <section class="section principles-sec">
       <div class="principles">
@@ -545,7 +617,13 @@
             <span class="doc-k mono">docs/</span><b>COMPUTE_ROADMAP.md</b><span>Scale-0 → Scale-4, gates, budgets</span>
           </a>
           <a class="doc" href="https://github.com/Moissanite-Labs/hone/tree/main/lean" target="_blank" rel="noopener">
-            <span class="doc-k mono">lean/</span><b>HoneCore</b><span>103 theorems, literal [] axioms</span>
+            <span class="doc-k mono">lean/</span><b>HoneCore</b><span>116 theorems, literal [] axioms</span>
+          </a>
+          <a class="doc" href="https://github.com/Moissanite-Labs/hone/blob/main/docs/ENGINE_AND_SCALE1_RESULTS.md" target="_blank" rel="noopener">
+            <span class="doc-k mono">docs/</span><b>ENGINE_AND_SCALE1_RESULTS.md</b><span>Scale-1 pilot, strict gate scoring</span>
+          </a>
+          <a class="doc" href="https://github.com/Moissanite-Labs/hone/tree/main/studies" target="_blank" rel="noopener">
+            <span class="doc-k mono">studies/</span><b>Certificate studies</b><span>Lean, exact Python, and C11 certificates</span>
           </a>
         </div>
       </div>
