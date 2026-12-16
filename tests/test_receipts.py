@@ -14,6 +14,12 @@ from studies.verify import check_persistent, check_persistent_text, compare, ind
 RESULTS = Path(__file__).resolve().parents[1] / "studies" / "results"
 
 
+def require(ok, message):
+    """Explicit check: bare asserts disappear under python -O."""
+    if not ok:
+        raise AssertionError(message)
+
+
 def test_duplicate_and_mismatched_rows():
     with pytest.raises(ValueError, match="duplicate"):
         index([{"seed": 17}] * 2, ["seed"], 2)
@@ -37,8 +43,8 @@ def test_persistent_receipt_bounds_and_fail_closed():
         for line in (RESULTS / "persistent.jsonl").read_text().splitlines()
     ]
     summary = check_persistent(rows)
-    assert summary["total_4096"] == 11981
-    assert summary["total_4096_n"] == 12000
+    require(summary["total_4096"] == 11981, f"total_4096={summary['total_4096']}")
+    require(summary["total_4096_n"] == 12000, f"total_4096_n={summary['total_4096_n']}")
 
     # Violate upper robust bound: robust ("all") > min(per-attack) for seed 61, length 128 (min is 994).
     bad_upper = copy.deepcopy(rows)
@@ -85,7 +91,7 @@ def test_persistent_text_receipt_fail_closed():
         for line in (RESULTS / "persistent-text.jsonl").read_text().splitlines()
     ]
     deltas = check_persistent_text(rows)
-    assert len(deltas) == 3
+    require(len(deltas) == 3, f"deltas={deltas}")
 
     bad_delta = copy.deepcopy(rows)
     bad_delta[0]["delta"] += 1e-6
@@ -111,8 +117,8 @@ def test_persistent_cli_exit_status_for_win_and_obstruction(monkeypatch, capsys)
     monkeypatch.setattr(persistent, "run", fake_pass)
     rc = persistent.main(["--seeds", "17"])
     out = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert rc == 0
-    assert out[-1] == {"recall_gate": "WIN"}
+    require(rc == 0, f"rc={rc}")
+    require(out[-1] == {"recall_gate": "WIN"}, f"footer={out[-1]}")
 
     def fake_fail_robust(seed, steps=800, groups=250, lengths=(6, 128, 4096)):
         yield {"seed": seed, "length": 128, "attack": "random", "n": 100, "correct": [25, 25, 25, 95], "shuffled": [25] * 4}
@@ -121,8 +127,8 @@ def test_persistent_cli_exit_status_for_win_and_obstruction(monkeypatch, capsys)
     monkeypatch.setattr(persistent, "run", fake_fail_robust)
     rc = persistent.main(["--seeds", "17"])
     out = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert rc != 0
-    assert out[-1] == {"recall_gate": "OBSTRUCTION"}
+    require(rc != 0, f"rc={rc}")
+    require(out[-1] == {"recall_gate": "OBSTRUCTION"}, f"footer={out[-1]}")
 
     def fake_fail_margin(seed, steps=800, groups=250, lengths=(6, 128, 4096)):
         yield {"seed": seed, "length": 128, "attack": "random", "n": 100, "correct": [25, 25, 86, 95], "shuffled": [25] * 4}
@@ -131,8 +137,8 @@ def test_persistent_cli_exit_status_for_win_and_obstruction(monkeypatch, capsys)
     monkeypatch.setattr(persistent, "run", fake_fail_margin)
     rc = persistent.main(["--seeds", "17"])
     out = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert rc != 0
-    assert out[-1] == {"recall_gate": "OBSTRUCTION"}
+    require(rc != 0, f"rc={rc}")
+    require(out[-1] == {"recall_gate": "OBSTRUCTION"}, f"footer={out[-1]}")
 
 
 def test_persistent_subprocess_emits_obstruction_and_exits_nonzero():
@@ -157,7 +163,7 @@ def test_persistent_subprocess_emits_obstruction_and_exits_nonzero():
         text=True,
         check=False,
     )
-    assert proc.returncode != 0
+    require(proc.returncode != 0, f"returncode={proc.returncode}")
     lines = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
-    assert lines[0] == {"arms": ["hx03", "fifo", "ema", "hx04"], "parameters": 21360}
-    assert lines[-1] == {"recall_gate": "OBSTRUCTION"}
+    require(lines[0] == {"arms": ["hx03", "fifo", "ema", "hx04"], "parameters": 21360}, f"header={lines[0]}")
+    require(lines[-1] == {"recall_gate": "OBSTRUCTION"}, f"footer={lines[-1]}")
