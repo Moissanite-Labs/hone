@@ -1,0 +1,47 @@
+name: Shifted E8P Readout Verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'studies/shifted-e8p-readout/**'
+      - '.github/workflows/verify-shifted-e8p-readout.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'studies/shifted-e8p-readout/**'
+      - '.github/workflows/verify-shifted-e8p-readout.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-shifted-e8p-readout:
+    name: Frozen Measurements, C11 Kernel (AVX2 + scalar) & Sanitizers
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify frozen measurements in three interpreter modes
+        run: |
+          set -euo pipefail
+          cd studies/shifted-e8p-readout
+          python3 -I -B verify.py
+          python3 -I -O -B verify.py
+          python3 -I -B -W error verify.py
+
+      - name: Build and self-test the C11 kernel (native, AVX2, ASan/UBSan)
+        run: |
+          set -euo pipefail
+          cd studies/shifted-e8p-readout
+          OUT=$(mktemp -d)
+          sh build.sh "$OUT"
+
+      - name: Compile and run the scalar (non-AVX2) path with -Werror
+        run: |
+          set -euo pipefail
+          cd studies/shifted-e8p-readout
+          cc -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC e8p.c -o /tmp/e8p_scalar.so
+          cc -std=c11 -O2 -Wall -Wextra -Werror -no-pie -DE8P_TEST_MAIN e8p.c -o /tmp/e8p_scalar_test
+          /tmp/e8p_scalar_test

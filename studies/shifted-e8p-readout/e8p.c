@@ -41,6 +41,7 @@ static inline unsigned e8p_word_at(const uint8_t *row, size_t group, unsigned bi
     return (group & 1) ? (pair >> 12) : (pair & 4095u);
 }
 
+#if defined(__AVX2__)
 static inline void e8p_load4_words(const uint8_t *row, size_t group, unsigned bits,
                                    unsigned *w0, unsigned *w1, unsigned *w2, unsigned *w3)
 {
@@ -60,6 +61,7 @@ static inline void e8p_load4_words(const uint8_t *row, size_t group, unsigned bi
         *w3 = b >> 12;
     }
 }
+#endif
 
 static inline int32_t e8p_tail_group(unsigned word, const int8_t *table, const int8_t *x)
 {
