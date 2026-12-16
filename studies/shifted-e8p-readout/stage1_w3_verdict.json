@@ -1,0 +1,19 @@
+{
+  "all_build_logits_identical": true,
+  "attention_non_embedding_arrays_including_normalised_keys_bytes": 24739856,
+  "bytes_per_snapshot_refresh": 500,
+  "charged_bytes_at_eight_queries": "325/2",
+  "charged_gain_at_eight_queries": "66/25",
+  "dry_run_only": true,
+  "hybrid_quality_pass": false,
+  "jobs_submitted": 0,
+  "original_dense_master_available": false,
+  "packed_hybrid_fits": true,
+  "queries_for_3x": 12,
+  "query_only_ratio": "429/100",
+  "routed_readout_pass": true,
+  "spend_usd": 0,
+  "trained_full_width_wins": true,
+  "verdict": "FALSIFIED",
+  "wide_rotation_pass": true
+}

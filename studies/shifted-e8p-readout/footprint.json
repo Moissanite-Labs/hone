@@ -1,0 +1,52 @@
+{
+  "aux_bytes": 239760,
+  "embedding_bytes": 8421376,
+  "normalised_key_copies": 131072,
+  "arms": {
+    "e8p12": {
+      "packed": 23383936,
+      "non_embedding": 23623696,
+      "non_embedding_including_normalised_keys": 23754768,
+      "all_parameter_arrays": 32045072,
+      "all_parameter_arrays_and_normalised_keys": 32176144
+    },
+    "hybrid_attention": {
+      "packed": 24369024,
+      "non_embedding": 24608784,
+      "non_embedding_including_normalised_keys": 24739856,
+      "all_parameter_arrays": 33030160,
+      "all_parameter_arrays_and_normalised_keys": 33161232
+    },
+    "hybrid_frontier": {
+      "packed": 24954752,
+      "non_embedding": 25194512,
+      "non_embedding_including_normalised_keys": 25325584,
+      "all_parameter_arrays": 33615888,
+      "all_parameter_arrays_and_normalised_keys": 33746960
+    },
+    "e8p16": {
+      "packed": 31020800,
+      "non_embedding": 31260560,
+      "non_embedding_including_normalised_keys": 31391632,
+      "all_parameter_arrays": 39681936,
+      "all_parameter_arrays_and_normalised_keys": 39813008
+    }
+  },
+  "best_under_24_by_extra_bytes": {
+    "0": {
+      "bytes": 25163648,
+      "mask": "0x14b0e0db83000",
+      "sse": "92985363806979789611133/9223372036854775808"
+    },
+    "239760": {
+      "bytes": 25161744,
+      "mask": "0x14b060d382000",
+      "sse": "94247121921859522613757/9223372036854775808"
+    },
+    "370832": {
+      "bytes": 25161744,
+      "mask": "0x10f060d302000",
+      "sse": "94968063037599586636669/9223372036854775808"
+    }
+  }
+}

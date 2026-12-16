@@ -1,0 +1,96 @@
+{
+  "sanitizer_exit": 0,
+  "sanitizer_diagnostics": 0,
+  "sanitizer_scope": "packed kernels and upstream ternary C; process leak detection off for Python",
+  "compiler": "GCC 16.2.1",
+  "numpy": "2.3.5",
+  "native_dot": "vpdpbusd",
+  "avx2_dot": "vpmaddubsw",
+  "fields": [
+    "all_four_fixture_logits_sha256",
+    "all_128_heldout_logits_sha256"
+  ],
+  "native": {
+    "fp16_reconstruction": [
+      "6e474a9fd7dadc7465a752dae1d0f85af936985c8e6f205f0efb7fa54ca6c769",
+      "594906802d4455d26d1d423ffa64ee18891b22a443b00d68cee37fd75d46975b"
+    ],
+    "ternary": [
+      "0d526ca60ac67240e4f289ffd232e4972b8434f0c14f96c34f426034b3e5400b",
+      "a012a34d8bd7097b33f81e9ff68af2a031c08407488caac1baebca0d214e0f2f"
+    ],
+    "e8p12": [
+      "79936042057c6cee378a656b298c6fae4ba079796595100b56d742958a353d8d",
+      "819be4555ce70fd0237b3c83a086e543f198c392de28183db8dd594f098aa58e"
+    ],
+    "hybrid_attention": [
+      "7c3dfdbb827502d7b31e75993f871bbdc8fd53cc45545f3282beb13fe3670582",
+      "15068eb836c6676dd48eed88419ba212ec195e748c97f69f702682c8599e8e41"
+    ],
+    "hybrid_frontier": [
+      "b4bbbac6834c3b0d6b29b84b94954c4b6b204e7ae63e6ab344e1bdb09d4c3ddc",
+      "e1046d9e121ff56ead41c521dec4109af681a969ec23db8fd15f5f6f908ad781"
+    ],
+    "e8p16": [
+      "d1a1d7d5165c254cdf128bfac9f7d8c54cf49449dc0db01e93dae781b7a8d3cd",
+      "632668c667121cf2c009a3b38aff35603606e98933f5a4511a3dda87e75a24da"
+    ]
+  },
+  "avx2": {
+    "fp16_reconstruction": [
+      "6e474a9fd7dadc7465a752dae1d0f85af936985c8e6f205f0efb7fa54ca6c769",
+      "594906802d4455d26d1d423ffa64ee18891b22a443b00d68cee37fd75d46975b"
+    ],
+    "ternary": [
+      "0d526ca60ac67240e4f289ffd232e4972b8434f0c14f96c34f426034b3e5400b",
+      "a012a34d8bd7097b33f81e9ff68af2a031c08407488caac1baebca0d214e0f2f"
+    ],
+    "e8p12": [
+      "79936042057c6cee378a656b298c6fae4ba079796595100b56d742958a353d8d",
+      "819be4555ce70fd0237b3c83a086e543f198c392de28183db8dd594f098aa58e"
+    ],
+    "hybrid_attention": [
+      "7c3dfdbb827502d7b31e75993f871bbdc8fd53cc45545f3282beb13fe3670582",
+      "15068eb836c6676dd48eed88419ba212ec195e748c97f69f702682c8599e8e41"
+    ],
+    "hybrid_frontier": [
+      "b4bbbac6834c3b0d6b29b84b94954c4b6b204e7ae63e6ab344e1bdb09d4c3ddc",
+      "e1046d9e121ff56ead41c521dec4109af681a969ec23db8fd15f5f6f908ad781"
+    ],
+    "e8p16": [
+      "d1a1d7d5165c254cdf128bfac9f7d8c54cf49449dc0db01e93dae781b7a8d3cd",
+      "632668c667121cf2c009a3b38aff35603606e98933f5a4511a3dda87e75a24da"
+    ]
+  },
+  "sanitized": {
+    "fp16_reconstruction": [
+      "6e474a9fd7dadc7465a752dae1d0f85af936985c8e6f205f0efb7fa54ca6c769",
+      "594906802d4455d26d1d423ffa64ee18891b22a443b00d68cee37fd75d46975b"
+    ],
+    "ternary": [
+      "0d526ca60ac67240e4f289ffd232e4972b8434f0c14f96c34f426034b3e5400b",
+      "a012a34d8bd7097b33f81e9ff68af2a031c08407488caac1baebca0d214e0f2f"
+    ],
+    "e8p12": [
+      "79936042057c6cee378a656b298c6fae4ba079796595100b56d742958a353d8d",
+      "819be4555ce70fd0237b3c83a086e543f198c392de28183db8dd594f098aa58e"
+    ],
+    "hybrid_attention": [
+      "7c3dfdbb827502d7b31e75993f871bbdc8fd53cc45545f3282beb13fe3670582",
+      "15068eb836c6676dd48eed88419ba212ec195e748c97f69f702682c8599e8e41"
+    ],
+    "hybrid_frontier": [
+      "b4bbbac6834c3b0d6b29b84b94954c4b6b204e7ae63e6ab344e1bdb09d4c3ddc",
+      "e1046d9e121ff56ead41c521dec4109af681a969ec23db8fd15f5f6f908ad781"
+    ],
+    "e8p16": [
+      "d1a1d7d5165c254cdf128bfac9f7d8c54cf49449dc0db01e93dae781b7a8d3cd",
+      "632668c667121cf2c009a3b38aff35603606e98933f5a4511a3dda87e75a24da"
+    ]
+  },
+  "full_capture_sha256": {
+    "native": "74a25f3faaaaf095200166e540e6fe3b1d3f6290d9886315da0da3cb3a933d5c",
+    "avx2": "74a25f3faaaaf095200166e540e6fe3b1d3f6290d9886315da0da3cb3a933d5c",
+    "sanitized": "74a25f3faaaaf095200166e540e6fe3b1d3f6290d9886315da0da3cb3a933d5c"
+  }
+}

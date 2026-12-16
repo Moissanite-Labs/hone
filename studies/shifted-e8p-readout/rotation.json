@@ -1,0 +1,410 @@
+{
+  "outlier": {
+    "1": {
+      "arms": {
+        "int2": {
+          "mse": "48543658837/41943040000",
+          "numerator_step": 1856
+        },
+        "rect": {
+          "mse": "43590355573/41943040000",
+          "numerator_step": 2144
+        },
+        "shift": {
+          "mse": "31934045141/41943040000",
+          "numerator_step": 2208
+        }
+      },
+      "unique_source_coordinates": 80000,
+      "scored_coordinates": 80000,
+      "unit": 1024,
+      "reference": 1024
+    },
+    "16": {
+      "arms": {
+        "int2": {
+          "mse": "20317442869/41943040000",
+          "numerator_step": 7424
+        },
+        "rect": {
+          "mse": "18637935061/41943040000",
+          "numerator_step": 7936
+        },
+        "shift": {
+          "mse": "23293122533/41943040000",
+          "numerator_step": 8320
+        }
+      },
+      "unique_source_coordinates": 80000,
+      "scored_coordinates": 80000,
+      "unit": 1024,
+      "reference": 1024
+    },
+    "64": {
+      "arms": {
+        "int2": {
+          "mse": "14823919373/41943040000",
+          "numerator_step": 13824
+        },
+        "rect": {
+          "mse": "13389008693/41943040000",
+          "numerator_step": 13824
+        },
+        "shift": {
+          "mse": "2802163473/8388608000",
+          "numerator_step": 14336
+        }
+      },
+      "unique_source_coordinates": 80000,
+      "scored_coordinates": 80000,
+      "unit": 1024,
+      "reference": 1024
+    },
+    "256": {
+      "arms": {
+        "int2": {
+          "mse": "13222997689/41943040000",
+          "numerator_step": 26624
+        },
+        "rect": {
+          "mse": "11959241519/41943040000",
+          "numerator_step": 27136
+        },
+        "shift": {
+          "mse": "2199187177/8388608000",
+          "numerator_step": 27136
+        }
+      },
+      "unique_source_coordinates": 80000,
+      "scored_coordinates": 160000,
+      "unit": 1024,
+      "reference": 1024
+    },
+    "512": {
+      "arms": {
+        "int2": {
+          "mse": "1321576302833/4294967296000",
+          "numerator_step": 37652
+        },
+        "rect": {
+          "mse": "2980270238549/10737418240000",
+          "numerator_step": 37652
+        },
+        "shift": {
+          "mse": "2665014598441/10737418240000",
+          "numerator_step": 37652
+        }
+      },
+      "unique_source_coordinates": 80000,
+      "scored_coordinates": 320000,
+      "unit": 1024,
+      "reference": 1024
+    }
+  },
+  "core.blocks.0.attn.wq": {
+    "1": {
+      "arms": {
+        "int2": {
+          "mse": "138822273163330969/2361183241434822606848",
+          "numerator_step": 6029312
+        },
+        "rect": {
+          "mse": "121156673822000537/2361183241434822606848",
+          "numerator_step": 6029312
+        },
+        "shift": {
+          "mse": "147596530348852633/2361183241434822606848",
+          "numerator_step": 6029312
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "16": {
+      "arms": {
+        "int2": {
+          "mse": "221838878048257433/2361183241434822606848",
+          "numerator_step": 26214400
+        },
+        "rect": {
+          "mse": "187616178828739993/2361183241434822606848",
+          "numerator_step": 31457280
+        },
+        "shift": {
+          "mse": "156468143995487641/2361183241434822606848",
+          "numerator_step": 28311552
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "64": {
+      "arms": {
+        "int2": {
+          "mse": "217729583633794457/2361183241434822606848",
+          "numerator_step": 60817408
+        },
+        "rect": {
+          "mse": "199407424244811161/2361183241434822606848",
+          "numerator_step": 54525952
+        },
+        "shift": {
+          "mse": "163700329317402009/2361183241434822606848",
+          "numerator_step": 54525952
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "256": {
+      "arms": {
+        "int2": {
+          "mse": "222419551468029337/2361183241434822606848",
+          "numerator_step": 121634816
+        },
+        "rect": {
+          "mse": "203249594432357785/2361183241434822606848",
+          "numerator_step": 113246208
+        },
+        "shift": {
+          "mse": "168949261054117273/2361183241434822606848",
+          "numerator_step": 109051904
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "512": {
+      "arms": {
+        "int2": {
+          "mse": "28408464942254966199/302231454903657293676544",
+          "numerator_step": 166085965
+        },
+        "rect": {
+          "mse": "51597121724361496263/604462909807314587353088",
+          "numerator_step": 166085965
+        },
+        "shift": {
+          "mse": "88269943872495754583/1208925819614629174706176",
+          "numerator_step": 160154323
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    }
+  },
+  "core.blocks.3.attn.wv": {
+    "1": {
+      "arms": {
+        "int2": {
+          "mse": "171940107206076917/2361183241434822606848",
+          "numerator_step": 6029312
+        },
+        "rect": {
+          "mse": "142368041484233205/2361183241434822606848",
+          "numerator_step": 6553600
+        },
+        "shift": {
+          "mse": "174935766532041205/2361183241434822606848",
+          "numerator_step": 6553600
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "16": {
+      "arms": {
+        "int2": {
+          "mse": "259811043878447605/2361183241434822606848",
+          "numerator_step": 31457280
+        },
+        "rect": {
+          "mse": "223956677324253685/2361183241434822606848",
+          "numerator_step": 31457280
+        },
+        "shift": {
+          "mse": "181914580979886581/2361183241434822606848",
+          "numerator_step": 29360128
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "64": {
+      "arms": {
+        "int2": {
+          "mse": "249872419544312309/2361183241434822606848",
+          "numerator_step": 60817408
+        },
+        "rect": {
+          "mse": "228228668200135157/2361183241434822606848",
+          "numerator_step": 60817408
+        },
+        "shift": {
+          "mse": "189354150610676213/2361183241434822606848",
+          "numerator_step": 58720256
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "256": {
+      "arms": {
+        "int2": {
+          "mse": "247203675979753973/2361183241434822606848",
+          "numerator_step": 121634816
+        },
+        "rect": {
+          "mse": "221954143009319413/2361183241434822606848",
+          "numerator_step": 121634816
+        },
+        "shift": {
+          "mse": "190126889513855477/2361183241434822606848",
+          "numerator_step": 117440512
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "512": {
+      "arms": {
+        "int2": {
+          "mse": "64692818369732854845/604462909807314587353088",
+          "numerator_step": 166085965
+        },
+        "rect": {
+          "mse": "449556693891081485/4722366482869645213696",
+          "numerator_step": 172017606
+        },
+        "shift": {
+          "mse": "97501119399231028225/1208925819614629174706176",
+          "numerator_step": 166085965
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    }
+  },
+  "core.blocks.5.ffn.w_gate": {
+    "1": {
+      "arms": {
+        "int2": {
+          "mse": "153715508665677067/2361183241434822606848",
+          "numerator_step": 6291456
+        },
+        "rect": {
+          "mse": "133570514304922891/2361183241434822606848",
+          "numerator_step": 6291456
+        },
+        "shift": {
+          "mse": "166327943832958219/2361183241434822606848",
+          "numerator_step": 6553600
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "16": {
+      "arms": {
+        "int2": {
+          "mse": "248848864070235403/2361183241434822606848",
+          "numerator_step": 28311552
+        },
+        "rect": {
+          "mse": "210922225406866699/2361183241434822606848",
+          "numerator_step": 33554432
+        },
+        "shift": {
+          "mse": "174948374465508619/2361183241434822606848",
+          "numerator_step": 31457280
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "64": {
+      "arms": {
+        "int2": {
+          "mse": "242039765413885195/2361183241434822606848",
+          "numerator_step": 65011712
+        },
+        "rect": {
+          "mse": "222501483505808651/2361183241434822606848",
+          "numerator_step": 67108864
+        },
+        "shift": {
+          "mse": "183660957536122123/2361183241434822606848",
+          "numerator_step": 58720256
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "256": {
+      "arms": {
+        "int2": {
+          "mse": "243887100321559819/2361183241434822606848",
+          "numerator_step": 125829120
+        },
+        "rect": {
+          "mse": "218834727503164683/2361183241434822606848",
+          "numerator_step": 117440512
+        },
+        "shift": {
+          "mse": "184875787816301835/2361183241434822606848",
+          "numerator_step": 117440512
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    },
+    "512": {
+      "arms": {
+        "int2": {
+          "mse": "961139947738942609/9444732965739290427392",
+          "numerator_step": 177949248
+        },
+        "rect": {
+          "mse": "216928160485129111/2361183241434822606848",
+          "numerator_step": 177949248
+        },
+        "shift": {
+          "mse": "23538152168288345765/302231454903657293676544",
+          "numerator_step": 172017606
+        }
+      },
+      "unique_source_coordinates": 32768,
+      "scored_coordinates": 32768,
+      "unit": 268435456,
+      "reference": 8388608
+    }
+  }
+}
