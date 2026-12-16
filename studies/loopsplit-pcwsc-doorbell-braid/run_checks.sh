@@ -27,7 +27,13 @@ cc -std=c11 -Wall -Wextra -Werror -O3 -o "$TMP/braid_o3" braid.c
 "$TMP/braid_o3" verify fixture.txt > "$TMP/c_o3.json"
 cmp "$TMP/c_o3.json" verification.json
 "$TMP/braid_o3" mutants
-"$TMP/braid_o3" bench 2000000
+"$TMP/braid_o3" bench 2000000 > "$TMP/bench.txt"
+cat "$TMP/bench.txt"
+# The work done is deterministic (125 checks on each of 2,000,000 cases);
+# the rate depends on the host, so it is printed but not gated.
+grep -qx "cases=2000000" "$TMP/bench.txt"
+grep -qx "checks=250000000" "$TMP/bench.txt"
+grep -qx "sink=2000000" "$TMP/bench.txt"
 
 echo "== strict C11 -O1 ASan+UBSan =="
 # The verifier allocates no heap; the leak detector is disabled because

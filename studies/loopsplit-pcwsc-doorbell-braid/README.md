@@ -128,8 +128,11 @@ slots, wrong epoch or loop count). Both implementations reject 60 of
 Throughput was measured with the optimised C binary over 2,000,000
 clean cases per run, three runs. The fast path performs 125 elementary
 exact checks per case — each header field, slot formula, matrix entry
-comparison and minor — so the median run reports 604,406,364 checks per
-second over roughly 0.41 seconds (about 4.8 million cases per second).
+comparison and minor — so 2,000,000 cases perform exactly 250,000,000
+checks. The median run on the author's machine reported 604,406,364
+checks per second over roughly 0.41 seconds (about 4.8 million cases per
+second). That rate is host-dependent: `run_checks.sh` asserts the exact
+check count and the sink, and only prints the measured rate.
 The full certificate path additionally enumerates all 80 displacements;
 that is the path taken for `verify`, and the benchmark deliberately
 excludes it.
