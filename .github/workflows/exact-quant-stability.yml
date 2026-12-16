@@ -1,0 +1,22 @@
+name: Exact quantisation and mixing bounds
+on:
+  pull_request:
+    paths:
+      - "studies/exact-quant-stability-cayley-gap/**"
+      - ".github/workflows/exact-quant-stability.yml"
+  push:
+    branches: [main]
+    paths:
+      - "studies/exact-quant-stability-cayley-gap/**"
+      - ".github/workflows/exact-quant-stability.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: studies/exact-quant-stability-cayley-gap/check.sh

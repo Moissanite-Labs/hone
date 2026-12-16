@@ -1,20 +1,34 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hone-x"
+name = "hone-engine"
 version = "0.1.0"
-description = "Hone-X byte language modelling and quantisation"
+description = "Hone: Gauge-canonical, iterative quotient-manifold statistical refinement engine with decoupled associative memory, native low-bit SRAM kernels, and Wishart-pullback micro-plasticity."
+readme = "README.md"
+license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
-dependencies = ["torch>=2.5", "numpy>=1.24", "safetensors>=0.5"]
+dependencies = [
+    "numpy>=1.24",
+    "torch>=2.1",
+    "safetensors>=0.5",
+]
 
 [project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "datasets>=2.18",
+    "tokenizers>=0.15",
+]
 telemetry = ["nvidia-ml-py>=12"]
 test = ["pytest>=8"]
 
 [tool.setuptools.packages.find]
-include = ["honex*"]
+include = ["hone*", "honex*", "benchmarks*"]
+
+[tool.setuptools.package-data]
+hone = ["csrc/*.c", "csrc/*.h"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

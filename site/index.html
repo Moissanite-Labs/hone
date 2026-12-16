@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hone: a contractive refinement engine for local intelligence</title>
+  <meta name="description" content="Hone tests whether a small, cache-resident refinement loop can beat dense Transformers on local devices. 23 pre-registered falsifiable hypotheses, 116 machine-checked Lean theorems with zero axioms." />
+  <meta name="theme-color" content="#04060b" />
+  <meta property="og:title" content="Hone: contractive refinement for local intelligence" />
+  <meta property="og:description" content="23 pre-registered hypotheses. 116 zero-axiom Lean theorems. One question: can a small loop that thinks until it settles beat a tall stack that thinks once?" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://moissanite-labs.github.io/hone/" />
+  <meta property="og:image" content="https://moissanite-labs.github.io/hone/og-architecture.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Hone: contractive refinement for local intelligence. 23 pre-registered hypotheses, 116 zero-axiom Lean theorems." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Hone: contractive refinement for local intelligence" />
+  <meta name="twitter:description" content="23 pre-registered hypotheses. 116 zero-axiom Lean theorems. One question: can a small loop that thinks until it settles beat a tall stack that thinks once?" />
+  <meta name="twitter:image" content="https://moissanite-labs.github.io/hone/og-architecture.png" />
+  <meta name="twitter:image:alt" content="Hone: contractive refinement for local intelligence. 23 pre-registered hypotheses, 116 zero-axiom Lean theorems." />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="grid-bg" aria-hidden="true"></div>
+  <div class="noise" aria-hidden="true"></div>
+
+  <!-- ───────────── NAV ───────────── -->
+  <header class="nav" id="top">
+    <a class="brand" href="#top" aria-label="Hone home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".35"/>
+        <circle cx="16" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".6"/>
+        <circle cx="16" cy="16" r="4" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <circle cx="16" cy="16" r="1.4" fill="currentColor"/>
+      </svg>
+      <span>HONE</span>
+    </a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#problem">Problem</a>
+      <a href="#loop">Loop</a>
+      <a href="#lab">Lab</a>
+      <a href="#hypotheses">Hypotheses</a>
+      <a href="#bedrock">Bedrock</a>
+      <a href="#proofs">Proofs</a>
+      <a href="#roadmap">Roadmap</a>
+      <a href="#studies">Studies</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/Moissanite-Labs/hone" target="_blank" rel="noopener">
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      GitHub
+    </a>
+  </header>
+
+  <main>
+    <!-- ───────────── HERO ───────────── -->
+    <section class="hero">
+      <canvas id="hero-canvas" aria-hidden="true"></canvas>
+      <div class="hero-inner">
+        <p class="eyebrow"><span class="dot"></span> Moissanite Labs · Research program · Scale-0 complete</p>
+        <h1 class="hero-title">
+          <span class="glitch" data-text="HONE">HONE</span>
+        </h1>
+        <p class="hero-sub">
+          A small loop that keeps thinking <em>until the answer stops moving</em>,
+          against a tall stack that thinks exactly once.
+        </p>
+        <p class="hero-lede">
+          Hone is an iterative, gauge-canonical refinement engine built to test one claim:
+          that on laptops and phones, a compact operator living in on-chip cache can beat a
+          same-size dense Transformer. Every piece of that claim is written down in advance,
+          paired with a control designed to embarrass it, and given a kill switch.
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="#loop">See how it works <span aria-hidden="true">→</span></a>
+          <a class="btn btn-ghost" href="https://github.com/Moissanite-Labs/hone/blob/main/docs/PREREGISTRATION.md" target="_blank" rel="noopener">Read the pre-registration</a>
+        </div>
+
+        <dl class="stat-row">
+          <div class="stat"><dt>Falsifiable hypotheses</dt><dd><span class="count" data-to="23">0</span></dd></div>
+          <div class="stat"><dt>Lean theorems proved</dt><dd><span class="count" data-to="116">0</span><small>/116</small></dd></div>
+          <div class="stat"><dt>Axioms assumed</dt><dd><span class="mono">[ ]</span></dd></div>
+          <div class="stat"><dt>Strata until bedrock</dt><dd><span class="count" data-to="6">0</span></dd></div>
+        </dl>
+      </div>
+      <a class="scroll-cue" href="#problem" aria-label="Scroll to the problem"><span></span></a>
+    </section>
+
+    <!-- ───────────── PROBLEM ───────────── -->
+    <section class="section" id="problem">
+      <div class="section-head">
+        <p class="kicker">01 · The 2040 lens</p>
+        <h2>The bottleneck isn't arithmetic. <span class="hl">It's the trip to memory.</span></h2>
+      </div>
+
+      <div class="split">
+        <div class="prose">
+          <p>
+            Picture a chef who, for every single word they say, has to walk to a warehouse,
+            carry back every recipe they own, glance at them once, and walk them back.
+            That is roughly what a dense language model does on your laptop: to produce
+            <strong>one token</strong>, it streams <strong>every weight</strong>, gigabytes of
+            them, out of main memory.
+          </p>
+          <p>
+            The chip itself could do far more math than that. It sits idle, waiting on the
+            road between memory and processor. On local hardware, <strong>bandwidth is the
+            wall, not FLOPs</strong>.
+          </p>
+          <p>
+            So the question flips. Instead of <em>"how do we do more math?"</em> ask
+            <em>"how do we stop moving bytes?"</em> Keep a small operator in the fast cache
+            right next to the processor, and run it <em>many times</em> on the same problem,
+            reusing weights that are already there, until the answer converges.
+          </p>
+        </div>
+
+        <div class="compare">
+          <div class="compare-card bad">
+            <header><span class="tag tag-red">2026 default</span><h3>Dense stack</h3></header>
+            <div class="stack-viz" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+              <div class="dram-flow"></div>
+            </div>
+            <ul>
+              <li>Fixed depth: easy and hard tokens cost the same</li>
+              <li>Every weight crosses DRAM per token</li>
+              <li>Facts and reasoning share the same parameters</li>
+              <li>Commits to a symbol after a single pass</li>
+            </ul>
+          </div>
+          <div class="compare-card good">
+            <header><span class="tag tag-cyan">Hone</span><h3>Refinement loop</h3></header>
+            <div class="loop-viz" aria-hidden="true">
+              <svg viewBox="0 0 120 120">
+                <circle cx="60" cy="60" r="44" class="ring"/>
+                <circle cx="60" cy="60" r="44" class="ring-run"/>
+                <circle cx="60" cy="60" r="7" class="core"/>
+              </svg>
+            </div>
+            <ul>
+              <li>Adaptive depth: iterate until the residual drops below τ</li>
+              <li>Core stays resident in L2/L3 cache</li>
+              <li>Facts live in sparse addressable memory</li>
+              <li>Settles in continuous space, then decodes</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────── LOOP / ARCHITECTURE ───────────── -->
+    <section class="section" id="loop">
+      <div class="section-head">
+        <p class="kicker">02 · Architecture</p>
+        <h2>One operator, applied until it <span class="hl">stops changing its mind.</span></h2>
+        <p class="section-lede">
+          Input is put into a canonical form, encoded onto a sphere, and handed to the loop.
+          Inside, a contractive operator mixes it, a gate skips coordinates that already
+          settled, and an exact projector forces hard constraints. When successive states
+          agree to within τ, the loop exits and only then emits symbols.
+        </p>
+      </div>
+
+      <div class="arch panel">
+        <svg class="arch-svg" viewBox="0 0 1100 430" role="img" aria-labelledby="arch-title">
+          <title id="arch-title">Hone execution topology: input through canonicaliser and encoder into an SRAM-resident refinement loop, fed by memory and patches, exiting through a decoder.</title>
+          <defs>
+            <linearGradient id="g-cyan" x1="0" x2="1"><stop offset="0" stop-color="#5ef2ff"/><stop offset="1" stop-color="#9b7bff"/></linearGradient>
+            <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#5ef2ff"/></marker>
+            <marker id="arr-dim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#6c7a99"/></marker>
+            <filter id="glow"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          </defs>
+
+          <!-- cold tier -->
+          <g class="tier">
+            <rect x="330" y="14" width="530" height="66" rx="10" class="tier-box cold"/>
+            <text x="346" y="34" class="tier-label">DRAM / NVMe · COLD · RARELY STREAMED</text>
+          </g>
+          <g class="node n-dim" data-tip="H1 · Facts live here, fetched sparsely (top-m) instead of baked into every weight.">
+            <rect x="350" y="42" width="160" height="30" rx="6"/><text x="430" y="62">Memory 𝓜</text>
+          </g>
+          <g class="node n-dim" data-tip="H8 · A long document compiled once into a rank-r Woodbury patch. Unloading restores the base model exactly.">
+            <rect x="520" y="42" width="160" height="30" rx="6"/><text x="600" y="62">ΔT_doc (Woodbury)</text>
+          </g>
+          <g class="node n-dim" data-tip="H7 · H14 · Kilobyte skill patches, orthogonal to what the model must retain, each carrying a verifier witness.">
+            <rect x="690" y="42" width="160" height="30" rx="6"/><text x="770" y="62">Skill patches ΔWᵢ</text>
+          </g>
+
+          <path d="M430 72 V150" class="edge dim" marker-end="url(#arr-dim)"/>
+          <path d="M600 72 V150" class="edge dim" marker-end="url(#arr-dim)"/>
+          <path d="M770 72 V150" class="edge dim" marker-end="url(#arr-dim)"/>
+
+          <!-- hot tier -->
+          <rect x="300" y="110" width="590" height="300" rx="16" class="tier-box hot"/>
+          <text x="318" y="132" class="tier-label hot-label">L2 / L3 SRAM · HOT · REUSED EVERY ITERATION</text>
+
+          <!-- input chain -->
+          <g class="node" data-tip="Raw input u.">
+            <rect x="20" y="240" width="70" height="40" rx="8"/><text x="55" y="265">u</text>
+          </g>
+          <path d="M90 260 H120" class="edge" marker-end="url(#arr)"/>
+          <g class="node" data-tip="H10 · Collapse equivalent inputs (renamed variables, reordered sums) to one canonical form before training sees them.">
+            <rect x="122" y="222" width="70" height="76" rx="8"/><text x="157" y="256">Q(u)</text><text x="157" y="276" class="sub">canon</text>
+          </g>
+          <path d="M192 260 H222" class="edge" marker-end="url(#arr)"/>
+          <g class="node" data-tip="H2 · H4 · Encode onto the unit sphere S^(d−1): direction carries meaning, the redundant length is fixed to 1.">
+            <rect x="224" y="222" width="62" height="76" rx="8"/><text x="255" y="256">E_in</text><text x="255" y="276" class="sub">→ Sᵈ⁻¹</text>
+          </g>
+          <path d="M286 260 H334" class="edge" marker-end="url(#arr)"/>
+
+          <!-- loop -->
+          <g class="node n-core" data-tip="H3 · H6 · H11 · The contractive operator T_θ: O(d log d) butterfly / Cayley factors with ternary or Voronoi weights. Contraction L &lt; 1 guarantees convergence.">
+            <rect x="336" y="200" width="150" height="120" rx="12"/>
+            <text x="411" y="246" class="big">T<tspan baseline-shift="sub" font-size="13">θ</tspan></text>
+            <text x="411" y="272" class="sub">butterfly · Cayley</text>
+            <text x="411" y="290" class="sub">ternary LUT</text>
+          </g>
+          <path d="M486 260 H520" class="edge" marker-end="url(#arr)"/>
+          <g class="node" data-tip="H12 · Only coordinates that moved by more than ε get recomputed. Settled coordinates cost zero work.">
+            <rect x="522" y="220" width="104" height="80" rx="10"/><text x="574" y="254">Δ-gate</text><text x="574" y="276" class="sub">|Δxᵢ| &gt; ε</text>
+          </g>
+          <path d="M626 260 H660" class="edge" marker-end="url(#arr)"/>
+          <g class="node" data-tip="H13 · An exact, non-expansive projection onto hard constraints (syntax, types, algebra) inside the loop, not a tool call bolted on after.">
+            <rect x="662" y="220" width="96" height="80" rx="10"/><text x="710" y="254">Π_𝒞</text><text x="710" y="276" class="sub">project</text>
+          </g>
+          <path d="M758 260 H792" class="edge" marker-end="url(#arr)"/>
+          <g class="node n-halt" data-tip="H3 · Halt when the relative residual drops below τ. Banach's theorem turns τ into a certified error bound.">
+            <path d="M836 214 L878 260 L836 306 L794 260 Z"/>
+            <text x="836" y="257">‖Δx‖</text><text x="836" y="274" class="sub">&lt; τ ?</text>
+          </g>
+
+          <!-- feedback -->
+          <path d="M836 306 V370 H411 V322" class="edge loopback" marker-end="url(#arr)"/>
+          <text x="623" y="392" class="edge-label">iterate · multigrid V-cycle (H9)</text>
+
+          <!-- exit -->
+          <path d="M878 260 H950" class="edge" marker-end="url(#arr)"/>
+          <text x="914" y="248" class="edge-label">x*</text>
+          <g class="node" data-tip="H4 · Only after the latent state has settled do we commit to discrete tokens.">
+            <rect x="952" y="222" width="66" height="76" rx="8"/><text x="985" y="256">D_out</text><text x="985" y="276" class="sub">decode</text>
+          </g>
+          <path d="M1018 260 H1040" class="edge" marker-end="url(#arr)"/>
+          <g class="node" data-tip="Output y.">
+            <rect x="1042" y="240" width="48" height="40" rx="8"/><text x="1066" y="265">y</text>
+          </g>
+
+          <circle r="5" class="pulse" filter="url(#glow)">
+            <animateMotion dur="3.2s" repeatCount="indefinite" path="M411 260 H836 V370 H411 Z"/>
+          </circle>
+        </svg>
+        <div class="arch-tip" id="arch-tip" role="status" aria-live="polite">Hover or tap a block to see which hypothesis it carries.</div>
+      </div>
+    </section>
+
+    <!-- ───────────── LAB ───────────── -->
+    <section class="section" id="lab">
+      <div class="section-head">
+        <p class="kicker">03 · Contraction lab</p>
+        <h2>Why a loop can <span class="hl">know when it's done.</span></h2>
+        <p class="section-lede">
+          If each step shrinks the distance to the answer by at least a factor <span class="mono">L &lt; 1</span>,
+          the steps form a geometric series. Geometric series have a known sum. So the size of
+          the <em>last step</em> tells you how far you can <em>still</em> be from the answer:
+          <span class="mono nowrap">‖x<sub>K</sub> − x*‖ ≤ L/(1−L) · ‖x<sub>K</sub> − x<sub>K−1</sub>‖</span>.
+          That inequality is the halting rule. Turn the knobs.
+        </p>
+      </div>
+
+      <div class="lab panel">
+        <div class="lab-controls">
+          <label class="ctl">
+            <span class="ctl-head"><span>Contraction factor <b class="mono">L</b></span><output id="o-L" class="mono">0.82</output></span>
+            <input type="range" id="i-L" min="0.30" max="0.97" step="0.01" value="0.82" />
+            <small>How much each step shrinks the error. Closer to 1 = slower.</small>
+          </label>
+          <label class="ctl">
+            <span class="ctl-head"><span>Halting threshold <b class="mono">τ</b></span><output id="o-tau" class="mono">1e-3</output></span>
+            <input type="range" id="i-tau" min="1" max="5" step="0.25" value="3" />
+            <small>Stop when the relative step size falls below this.</small>
+          </label>
+          <label class="ctl">
+            <span class="ctl-head"><span>Rotation per step <b class="mono">θ</b></span><output id="o-th" class="mono">35°</output></span>
+            <input type="range" id="i-th" min="0" max="120" step="1" value="35" />
+            <small>Orthogonal mixing (a Cayley rotation) between contractions.</small>
+          </label>
+          <button class="btn btn-ghost btn-sm" id="lab-reseed" type="button">↻ New starting point</button>
+        </div>
+        <div class="lab-plots">
+          <figure class="plot">
+            <canvas id="lab-traj" aria-label="Trajectory of iterates spiralling into the fixed point"></canvas>
+            <figcaption>State space · iterates spiral into the fixed point x*</figcaption>
+          </figure>
+          <figure class="plot">
+            <canvas id="lab-res" aria-label="Log-scale residual per step, with the halting threshold"></canvas>
+            <figcaption>Residual per step (log scale) · dashed line is τ</figcaption>
+          </figure>
+          <div class="readout">
+            <div><span>Halted at step</span><b id="r-K" class="mono">–</b></div>
+            <div><span>Last step size</span><b id="r-step" class="mono">–</b></div>
+            <div><span>Banach bound on error</span><b id="r-bound" class="mono">–</b></div>
+            <div><span>True error</span><b id="r-err" class="mono">–</b></div>
+            <div class="readout-verdict" id="r-verdict">bound holds</div>
+          </div>
+        </div>
+      </div>
+      <p class="footnote">
+        This exact envelope is machine-checked: <a class="mono" href="https://github.com/Moissanite-Labs/hone/blob/main/lean/HoneCore/ContractiveRefinement.lean" target="_blank" rel="noopener">ContractiveRefinement.banach_halting_envelope</a>,
+        stated over cleared-denominator naturals so it needs no real-number axioms.
+      </p>
+    </section>
+
+    <!-- ───────────── HYPOTHESES ───────────── -->
+    <section class="section" id="hypotheses">
+      <div class="section-head">
+        <p class="kicker">04 · Pre-registered</p>
+        <h2>Twenty-three bets, <span class="hl">each with a kill switch.</span></h2>
+        <p class="section-lede">
+          Each mechanism is written down <em>before</em> any training run, alongside the
+          number that would prove it wrong. Each one faces a standard modern baseline <em>and</em> a
+          purpose-built null: a control that spends the same budget without the core idea.
+          If the idea can't beat its own null, it is dropped and the failure is published.
+        </p>
+      </div>
+
+      <div class="layer-tabs" role="tablist" aria-label="Hypothesis layers">
+        <button role="tab" class="tab is-active" data-layer="all" aria-selected="true">All <span>23</span></button>
+        <button role="tab" class="tab" data-layer="1" aria-selected="false">L1 · Core <span>7</span></button>
+        <button role="tab" class="tab" data-layer="2" aria-selected="false">L2 · Asymptotic <span>7</span></button>
+        <button role="tab" class="tab" data-layer="3" aria-selected="false">L3 · Horizon <span>5</span></button>
+        <button role="tab" class="tab" data-layer="4" aria-selected="false">L4 · Reflexive <span>3</span></button>
+        <button role="tab" class="tab" data-layer="5" aria-selected="false">L5 · Physical <span>1</span></button>
+      </div>
+
+      <div class="hyp-wrap">
+        <div class="hyp-grid" id="hyp-grid"></div>
+        <aside class="hyp-detail panel" id="hyp-detail" aria-live="polite"></aside>
+      </div>
+    </section>
+
+    <!-- ───────────── BEDROCK ───────────── -->
+    <section class="section" id="bedrock">
+      <div class="section-head">
+        <p class="kicker">05 · Peeling to bedrock</p>
+        <h2>Keep asking <em>why</em> until <span class="hl">physics says no.</span></h2>
+        <p class="section-lede">
+          Layer 1 questions the 2026 Transformer. Layer 2 turns the same interrogation on
+          Layer 1's own fresh assumptions, and so on down. Each pass yields fewer buildable
+          ideas. At Layer 5 the questions hit proven limits of mathematics and thermodynamics.
+          At Layer 6 they yield nothing testable, so the program stops on purpose.
+        </p>
+      </div>
+
+      <div class="bedrock panel">
+        <div class="yield" id="yield">
+          <!-- filled by JS -->
+        </div>
+        <p class="yield-caption mono">marginal yield 7 → 7 → 5 → 3 → 1 → 0 &nbsp;·&nbsp; Σ = 23 &nbsp;·&nbsp; <span class="c-cyan">layer_6_stop_all_ge_6</span> proved in Lean</p>
+      </div>
+
+      <h3 class="sub-head">The four walls</h3>
+      <div class="walls">
+        <article class="wall">
+          <span class="wall-n">I</span>
+          <h4>Uncomputability</h4>
+          <p class="wall-src">Kolmogorov · Rice</p>
+          <p>No program can find the shortest description of everything, or decide whether any two programs mean the same thing. So self-discovery of structure (H20) must be a <em>bounded</em> search with a fallback.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">II</span>
+          <h4>Compression floor</h4>
+          <p class="wall-src">Shannon rate-distortion · No-Free-Lunch</p>
+          <p>You can't compress below the information actually present, and no fixed model wins on pure noise. Decision-only compression (H21) can approach that floor on structured tasks, never pass it.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">III</span>
+          <h4>Landauer limit</h4>
+          <p class="wall-src">Second law of thermodynamics</p>
+          <p>Erasing one bit costs at least <span class="mono nowrap">k<sub>B</sub>T ln 2 ≈ 2.87×10⁻²¹ J</span> at room temperature. Reversible mixing erases nothing, so it can be nearly free. Only genuine decisions pay (H23).</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">IV</span>
+          <h4>Self-reference</h4>
+          <p class="wall-src">Gödel · Lawvere</p>
+          <p>A system rich enough for arithmetic cannot fully certify itself. So the loop keeps an outside verifier and an outside world. It never pretends to close that gap alone.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- ───────────── PROOFS ───────────── -->
+    <section class="section" id="proofs">
+      <div class="section-head">
+        <p class="kicker">06 · Machine-checked core</p>
+        <h2>116 theorems. <span class="hl">Zero axioms.</span> Not even the usual three.</h2>
+        <p class="section-lede">
+          Before spending a single GPU hour, the algebra behind every mechanism is proved in
+          plain Lean 4.36.0: no Mathlib, no <span class="mono">sorry</span>, and no
+          <span class="mono">propext</span>, <span class="mono">Classical.choice</span>, or
+          <span class="mono">Quot.sound</span>. Most formal libraries quietly assume those three.
+          These proofs assume nothing, and CI re-checks that on every push.
+        </p>
+      </div>
+
+      <div class="proofs-grid">
+        <div class="modules panel">
+          <h3 class="panel-title">Modules</h3>
+          <ul class="mod-list" id="mod-list"></ul>
+          <p class="scope-note">
+            <b>Scope, stated plainly:</b> these proofs certify that the mechanisms' algebra is
+            exact and contradiction-free (over ℤ and ℕ with cleared denominators). They do
+            <em>not</em> claim any empirical speedup. That is what the experiments are for.
+          </p>
+        </div>
+
+        <div class="terminal panel" aria-label="Simulated axiom audit output">
+          <div class="term-bar">
+            <i></i><i></i><i></i>
+            <span class="mono">lean/ · axiom audit</span>
+          </div>
+          <pre class="term-body mono" id="term"><span class="t-prompt">$</span> LEAN_NUM_THREADS=1 lake env lean VerifyAxioms.lean</pre>
+          <div class="term-foot mono">
+            <span id="term-count">0</span>/116 &nbsp;<span class="c-dim">does not depend on any axioms</span>
+            <div class="term-bar-progress"><span id="term-progress"></span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="code-card panel">
+        <div class="code-head">
+          <span class="mono c-dim">HoneCore/ContractiveRefinement.lean</span>
+          <span class="tag tag-cyan">H3 · halting envelope</span>
+        </div>
+<pre class="code mono"><span class="c-com">/-- Banach a posteriori halting envelope (cleared integers):
+  halting once d_k ≤ τ guarantees total remaining
+  drift ≤ q / (q - p) · τ.  -/</span>
+<span class="c-kw">theorem</span> <span class="c-fn">banach_halting_envelope</span> (p q d : <span class="c-ty">Nat</span>) (hpq : p ≤ q) (m : <span class="c-ty">Nat</span>) :
+    (q - p) * (geomPartialSum p q m * d) ≤ q ^ m * d := <span class="c-kw">by</span>
+  <span class="c-kw">have</span> hid := geom_telescoping_identity p q hpq m
+  <span class="c-kw">have</span> hle : (q - p) * geomPartialSum p q m ≤ q ^ m := <span class="c-kw">by</span>
+    <span class="c-kw">have</span> h := Nat.le_add_right ((q - p) * geomPartialSum p q m) (p ^ m)
+    <span class="c-kw">rw</span> [hid] <span class="c-kw">at</span> h
+    <span class="c-kw">exact</span> h
+  <span class="c-kw">calc</span> (q - p) * (geomPartialSum p q m * d)
+      = ((q - p) * geomPartialSum p q m) * d := (nat_mul_assoc_af _ _ _).symm
+    _ ≤ q ^ m * d := nat_mul_le_mul_right_af d hle</pre>
+      </div>
+
+      <div class="repro">
+        <span class="kicker">Reproduce locally</span>
+        <pre class="mono"><span class="t-prompt">$</span> cd lean
+<span class="t-prompt">$</span> LEAN_NUM_THREADS=1 lake build
+<span class="t-prompt">$</span> LEAN_NUM_THREADS=1 lake env lean VerifyAxioms.lean</pre>
+        <button class="btn btn-ghost btn-sm copy" type="button" data-copy="cd lean&#10;LEAN_NUM_THREADS=1 lake build&#10;LEAN_NUM_THREADS=1 lake env lean VerifyAxioms.lean">Copy</button>
+      </div>
+    </section>
+
+    <!-- ───────────── ROADMAP ───────────── -->
+    <section class="section" id="roadmap">
+      <div class="section-head">
+        <p class="kicker">07 · Gate-driven roadmap</p>
+        <h2>Compute goes to <span class="hl">survivors only.</span></h2>
+        <p class="section-lede">
+          Nothing scales up until it has won small. Each stage has an exit gate; mechanisms that
+          miss it are logged publicly and cut. Even if half the ideas die at Scale-1, the
+          null-controlled ablation map is itself a result.
+        </p>
+      </div>
+
+      <ol class="timeline">
+        <li class="tl done">
+          <div class="tl-node"></div>
+          <div class="tl-body">
+            <header><span class="tl-stage mono">SCALE-0</span><span class="tag tag-green">Complete</span></header>
+            <h4>Formal core &amp; exact oracles</h4>
+            <p>CPU only, 0 GPU hours. 116/116 zero-axiom Lean theorems across H1–H23, the Layer-6 stop sign, and the S3 sphere-covering bounds. The bit-exact C11 SRAM kernel and its parity tests landed with the Scale-1 pilot below.</p>
+            <p class="tl-meta mono">rebuild &lt; 1 s · &lt; 400 MiB RAM</p>
+          </div>
+        </li>
+        <li class="tl next">
+          <div class="tl-node"></div>
+          <div class="tl-body">
+            <header><span class="tl-stage mono">SCALE-1</span><span class="tag tag-amber">Pilot landed</span></header>
+            <h4>15M–30M ablation ladder</h4>
+            <p>A single-seed pilot has run: 19.66M tokens per arm at seed 42, scored strictly against the registered gates with every deviation logged in the results document. The full ladder (five seeds at the registered horizon, Holm-corrected) still lies ahead.</p>
+            <p class="tl-meta mono">pilot: 4 H200 jobs · 9,668 s · full ladder ~300–600 H100-eq GPU hours</p>
+          </div>
+        </li>
+        <li class="tl">
+          <div class="tl-node"></div>
+          <div class="tl-body">
+            <header><span class="tl-stage mono">SCALE-2</span><span class="tag">Gated</span></header>
+            <h4>Hone-0 · 125M–350M</h4>
+            <p>Only Scale-1 survivors, composed end to end. Measured on real laptops: tok/s, cache misses, DRAM bytes per token, and joules per token from hardware power counters.</p>
+            <p class="tl-meta mono">~1,500–3,000 H100-eq GPU hours</p>
+          </div>
+        </li>
+        <li class="tl">
+          <div class="tl-node"></div>
+          <div class="tl-body">
+            <header><span class="tl-stage mono">SCALE-3</span><span class="tag">Gated</span></header>
+            <h4>Open weights &amp; C11 edge runtime</h4>
+            <p>Public checkpoints, a zero-dependency AVX2 / NEON runtime, and an open format for kilobyte proof-carrying skill patches you can train on-device and share without trusting anyone's weights.</p>
+            <p class="tl-meta mono">&lt; 100 GPU hours + local CPU suite</p>
+          </div>
+        </li>
+        <li class="tl">
+          <div class="tl-node"></div>
+          <div class="tl-body">
+            <header><span class="tl-stage mono">SCALE-4</span><span class="tag tag-violet">Horizon</span></header>
+            <h4>Deep-horizon probes</h4>
+            <p>H15–H23, run only behind Scale-2 survival: mixed-curvature state, set-valued refinement, active probing, analog/digital split, and reversible-computing energy accounting.</p>
+            <p class="tl-meta mono">peeling stops at Layer 6</p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <!-- ───────────── STUDIES ───────────── -->
+    <section class="section" id="studies">
+      <div class="section-head">
+        <p class="kicker">08 · Certificate studies and tools</p>
+        <h2>Landed work, <span class="hl">checked end to end.</span></h2>
+        <p class="section-lede">
+          Each card below is work now on main. The studies pair Lean certificates with exact
+          Python oracles and C11 replays over the same inputs. Each study document states which
+          of its checks run in hosted CI and which run locally. Numbers are exact rationals or
+          fixed-width integers unless a card says otherwise.
+        </p>
+      </div>
+
+      <div class="walls">
+        <article class="wall">
+          <span class="wall-n">01</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/blob/main/docs/ENGINE_AND_SCALE1_RESULTS.md" target="_blank" rel="noopener">Scale-1 engine pilot</a></h4>
+          <p class="wall-src">hone/ · benchmarks/</p>
+          <p>The H1-H14 engine in Python, with a C11 SRAM lookup table kernel packaged into the wheel. A single-seed pilot at 19.66M tokens per arm, scored strictly against the pre-registration.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">02</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/tools" target="_blank" rel="noopener">Seal ledger and gate checker</a></h4>
+          <p class="wall-src">tools/ · prereg/</p>
+          <p>Sealed text verified byte for byte against a trusted base revision, an append-only ledger, and a mechanical scorer for the registered gates.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">03</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/s3_covering_and_hone0_v2" target="_blank" rel="noopener">S3 sphere covering</a></h4>
+          <p class="wall-src">studies/s3_covering_and_hone0_v2/</p>
+          <p>Exact sphere-covering bounds proved in the core Lean library (13 theorems, taking the audited total to 116), plus a certified 600-cell antipodal bound of 120.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">04</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/kernels/sixhundred_cell_c11" target="_blank" rel="noopener">600-cell kernel</a></h4>
+          <p class="wall-src">kernels/sixhundred_cell_c11/</p>
+          <p>A standalone C11 GEMV kernel at 2.0000 bits per weight with a 1 KiB lookup table. The scalar path runs under ASan, UBSan, and TSan on every pull request.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">05</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/s5_irrep_v2_readout_cure" target="_blank" rel="noopener">S5 irrep readout cure</a></h4>
+          <p class="wall-src">studies/s5_irrep_v2_readout_cure/</p>
+          <p>A 421K-parameter S5-irrep router with a mixed INT8 and INT4 readout. Packed recipes round-trip from raw bytes and are evaluated again after unpacking.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">06</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/braided-mla-rope-flash-lean" target="_blank" rel="noopener">Braided MLA-RoPE</a></h4>
+          <p class="wall-src">studies/braided-mla-rope-flash-lean/</p>
+          <p>MLA-RoPE non-commutativity and projective online-softmax merge invariance in exact rationals, with gauged multi-tile folds checked against direct attention.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">07</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/exact-quant-stability-cayley-gap" target="_blank" rel="noopener">Quantisation stability</a></h4>
+          <p class="wall-src">studies/exact-quant-stability-cayley-gap/</p>
+          <p>Exact stability checks between grid points find instabilities a centre-only check misses. Both local spectral endpoints sharpen the Cayley mixing gap bounds.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">08</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/exact-ssm-systolic-co-cert" target="_blank" rel="noopener">SSM systolic co-certificate</a></h4>
+          <p class="wall-src">studies/exact-ssm-systolic-co-cert/</p>
+          <p>Quantised state feedback, systolic issue rate, and Q15 writeback certified together. Python and C11 replay the same 105,601 answers byte for byte.</p>
+        </article>
+        <article class="wall">
+          <span class="wall-n">09</span>
+          <h4><a href="https://github.com/Moissanite-Labs/hone/tree/main/studies/honex_24b_causal_controller" target="_blank" rel="noopener">HoneX24 budget controller</a></h4>
+          <p class="wall-src">studies/honex_24b_causal_controller/</p>
+          <p>A 24-byte strictly causal budget controller in C11 fixed point, with byte-identical Python parity and 40 Lean certificates (7 with no axioms, 33 with propext only).</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- ───────────── PRINCIPLES ───────────── -->
+    <section class="section principles-sec">
+      <div class="principles">
+        <div class="pr"><span class="pr-k mono">01</span><h4>Written first</h4><p>Predictions and thresholds are hashed and sealed before training. Changes go in dated addenda; the original text is never overwritten.</p></div>
+        <div class="pr"><span class="pr-k mono">02</span><h4>Matched nulls</h4><p>Every idea faces a control with the same budget minus the idea itself. Beating a weak baseline isn't enough.</p></div>
+        <div class="pr"><span class="pr-k mono">03</span><h4>Hard kill gates</h4><p>Numeric failure thresholds, fixed in advance. Miss one and the mechanism is dropped, not tuned until it passes.</p></div>
+        <div class="pr"><span class="pr-k mono">04</span><h4>Negatives published</h4><p>Killed mechanisms ship with their seeds, scripts, and telemetry. A clean "no" is a result.</p></div>
+      </div>
+    </section>
+
+    <!-- ───────────── CTA ───────────── -->
+    <section class="section cta-sec">
+      <div class="cta panel">
+        <h2>Read the bets. <span class="hl">Check the proofs.</span></h2>
+        <p>Everything is in the repository: the sealed pre-registration, the architecture blueprint, the compute roadmap, and the Lean core.</p>
+        <div class="doc-links">
+          <a class="doc" href="https://github.com/Moissanite-Labs/hone/blob/main/docs/PREREGISTRATION.md" target="_blank" rel="noopener">
+            <span class="doc-k mono">docs/</span><b>PREREGISTRATION.md</b><span>H1–H23, nulls, kill gates, prior-art attribution</span>
+          </a>
+          <a class="doc" href="https://github.com/Moissanite-Labs/hone/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">
+            <span class="doc-k mono">docs/</span><b>ARCHITECTURE.md</b><span>Operators, SRAM layout, SIMD kernels, adjoints</span>
+          </a>
+          <a class="doc" href="https://github.com/Moissanite-Labs/hone/blob/main/docs/COMPUTE_ROADMAP.md" target="_blank" rel="noopener">
+            <span class="doc-k mono">docs/</span><b>COMPUTE_ROADMAP.md</b><span>Scale-0 → Scale-4, gates, budgets</span>
+          </a>
+          <a class="doc" href="https://github.com/Moissanite-Labs/hone/tree/main/lean" target="_blank" rel="noopener">
+            <span class="doc-k mono">lean/</span><b>HoneCore</b><span>116 theorems, literal [] axioms</span>
+          </a>
+          <a class="doc" href="https://github.com/Moissanite-Labs/hone/blob/main/docs/ENGINE_AND_SCALE1_RESULTS.md" target="_blank" rel="noopener">
+            <span class="doc-k mono">docs/</span><b>ENGINE_AND_SCALE1_RESULTS.md</b><span>Scale-1 pilot, strict gate scoring</span>
+          </a>
+          <a class="doc" href="https://github.com/Moissanite-Labs/hone/tree/main/studies" target="_blank" rel="noopener">
+            <span class="doc-k mono">studies/</span><b>Certificate studies</b><span>Lean, exact Python, and C11 certificates</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span class="brand small">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".6"/><circle cx="16" cy="16" r="4" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="16" cy="16" r="1.4" fill="currentColor"/></svg>
+        HONE
+      </span>
+      <span class="c-dim">Moissanite Labs · Apache-2.0</span>
+      <a href="https://github.com/Moissanite-Labs/hone" target="_blank" rel="noopener">github.com/Moissanite-Labs/hone</a>
+    </div>
+  </footer>
+
+  <script src="theorems.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

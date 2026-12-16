@@ -376,3 +376,36 @@ To keep Scale-0 formal coverage synchronous with Addendum A, `lean/HoneCore/Bedr
 | :--- | :--- | :---: | :--- |
 | `HoneCore/BedrockHorizon.lean` | `H15–H23` + Layer 6 | `35` | Dynamic fibre capacity split, exact rational hyperbolic Lorentz boost invariance & symplectic 2-form shear/Cayley preservation (`H15`); nested feasible-set width contraction & symmetric mode-split barycentre/variance (`H16`); primal-dual Pareto monotonicity & higher-price non-increasing-cost comparative statics (`H17`); exact $2^n$ active bisection volume contraction, strict drop & $n+1 \le 2^n$ (`H18`); cascaded MZI unitary norm preservation & digital projector non-amplification (`H19`); stall/contraction exclusion, bidirectional Cayley basis-fold contraction invariance & Wall-1 bounded Levin search (`H20`); Blackwell sufficient-statistic risk invariance & post-processing optimality monotonicity (`H21`); dyadic codebook MDL balance, strict compression win & lossless roundtrip (`H22`); bijective zero-erasure injectivity, zero reversible Landauer floor, Wall-3 strictly positive collapse energy & trajectory additivity (`H23`); Layer 1–5 buildability, monotone non-increasing yield, exact total `23`, and exact zero at $k \ge 6$ (Layer 6). |
 | **Cumulative Total (`HoneCore`)** | **`H1–H23` + Layer 6** | **`103 / 103`** | **Zero `sorry`, zero custom axioms, literally `[]` axioms, `leanchecker --fresh RC=0`.** |
+
+---
+
+## Addendum B (2026-12-11): Scope of the Formal Core (No Change to Hypotheses, Gates or Nulls)
+
+**Pre-Addendum-B Sealed Digest (everything above this heading, verbatim):**  
+`sha256: 5d2dd1b886daf349f674a689e7c87aea8af093605dce8e85440a7a7a5c66fee7`
+
+This addendum corrects and narrows statements about the Lean formal core made in Section 6 and Addendum A. It was written after the single-seed pilot runs reported in pull request #4 existed. It changes no hypothesis, prediction, baseline, null control, kill gate or promotion criterion; Sections 1–7 and Addendum A stand as sealed.
+
+### B.1 Coverage of `H1` and `H4`
+
+Section 6 says that "the algebraic foundations of all fourteen hypotheses (`H1–H14`) are formalised", and its total row reads `H1–H14`. No theorem in `lean/HoneCore/` concerns `H1` (decoupled addressable memory) or `H4` (continuous latent refinement buffer): the module table in Section 6 lists `H2`, `H3`, `H5`, `H6`, `H7` and `H8–H14`. Read together with Addendum A, the formal core covers identities used by 21 of the 23 hypotheses. `H1` and `H4` are empirical claims with no formal component.
+
+### B.2 What the Theorems Establish
+
+The theorems are identities and inequalities over $\mathbb{Z}$ and $\mathbb{N}$, stated for two- and four-coordinate integer vectors, $2 \times 2$ integer matrices, and sequences and lists of naturals; a few (under `H10` and `H21–H23`) are stated for arbitrary types with explicit hypotheses. Most are the cleared-denominator form of one algebraic step that the corresponding mechanism relies on. They establish that this algebra is free of contradiction. They do not model the neural operator $T_\theta$, floating-point arithmetic, training, or any quantity measured under Section 3, and no kill gate or promotion criterion can be discharged by them.
+
+Theorem names follow the mechanism they support, not the full classical result. For example, `banach_halting_envelope` is the geometric-series bound used inside the Banach argument; it is not a fixed-point theorem.
+
+### B.3 The Four Walls and Layer 6
+
+The four walls of A.3 (Kolmogorov/Rice, Shannon rate-distortion and no-free-lunch, the Second Law and Landauer's bound, Gödel/Lawvere) are cited results. None of them is formalised in `lean/HoneCore/`. The lemmas associated with them are arithmetic consequences that take the relevant bound as a hypothesis: `dissipative_landauer_energy_pos` assumes the Landauer inequality and concludes that the energy is positive; `bounded_levin_budget_bound` states that $n \cdot c \le B$ and $1 \le c$ give $n \le B$.
+
+`layerPrimitiveCount` is a table of the counts given in A.4 (`7, 7, 5, 3, 1`, then `0`). The Layer-6 theorems check the arithmetic of that table: its entries sum to `23`, it is non-increasing, and it is zero from Layer 6 on. That no falsifiable, buildable primitive exists beyond Layer 5 is the authors' judgement as argued in A.4. It is not a theorem.
+
+### B.4 Counting and Auditing
+
+"`103 / 103`" counts the theorems listed by name in `lean/VerifyAxioms.lean`. `lean/AuditAll.lean` audits without a list: at the commit that adds this addendum it finds `357` declarations across `8` `HoneCore` modules (`228` of them theorems, counting helper lemmas and compiler-generated ones), none depending on any axiom, with every module importing only `Init` and other `HoneCore` modules. Both checks run in CI.
+
+### B.5 Seal Ledger
+
+From this addendum on, each seal of this file is recorded in `docs/SEALS.json` as a byte length and SHA-256 of the leading part of the file, and `tools/verify_seal.py --strict` runs in CI. An edit inside sealed text, or text appended without a ledger entry, fails that check.
