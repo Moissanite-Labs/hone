@@ -1,0 +1,1 @@
+{"birkhoff_den":131072,"birkhoff_margin":0,"cache_distinct":8,"cache_slots":8,"displacement_min":"7/4","doorbell_ok":1,"false_accepts":0,"header_bytes":24,"heff_minors":[168,24944,3129984,302266624],"kv_mispairs_contiguous":30,"kv_mispairs_modulo":0,"mutants_killed":60,"mutants_total":60,"pcwsc_spd":1,"status":"PASS"}

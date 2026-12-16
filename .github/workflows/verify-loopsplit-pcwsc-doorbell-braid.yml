@@ -1,0 +1,31 @@
+name: LoopSplit PC-WSC Doorbell Braid Verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'studies/loopsplit-pcwsc-doorbell-braid/**'
+      - '.github/workflows/verify-loopsplit-pcwsc-doorbell-braid.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'studies/loopsplit-pcwsc-doorbell-braid/**'
+      - '.github/workflows/verify-loopsplit-pcwsc-doorbell-braid.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-loopsplit-pcwsc-doorbell-braid:
+    name: Python/C11 Parity, Mutants & Ablation
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Python/C11 parity, mutants, benchmark work count and ablation
+        run: |
+          set -euo pipefail
+          gcc --version
+          python3 --version
+          sh studies/loopsplit-pcwsc-doorbell-braid/run_checks.sh
